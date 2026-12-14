@@ -13,3 +13,5 @@ backend/*.db
 backend/.e2e-wheels/
 __pycache__/
 .pytest_cache/
+backend/backups/
+backend/.env.production

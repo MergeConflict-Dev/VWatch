@@ -1,0 +1,27 @@
+# Production add-on: HTTPS through Caddy; the API is no longer published directly.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Needs VWATCH_HOSTS in .env, e.g. VWATCH_HOSTS=vwatch.example.com
+# (DNS for each host must point at this server before Caddy can get a certificate).
+services:
+  api:
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      VWATCH_HOSTS: ${VWATCH_HOSTS:?set VWATCH_HOSTS in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

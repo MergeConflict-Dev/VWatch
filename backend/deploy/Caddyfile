@@ -1,0 +1,6 @@
+# HTTPS in front of the API. Caddy gets and renews Let's Encrypt certificates
+# for every host in VWATCH_HOSTS (comma-separated) by itself.
+{$VWATCH_HOSTS} {
+	encode gzip
+	reverse_proxy api:8000
+}

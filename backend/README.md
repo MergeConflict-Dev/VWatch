@@ -58,10 +58,44 @@ docker compose exec api python -m app.manage create-device bag-001 "Bag 1"
 
 This runs Postgres (data kept in the `pgdata` volume) and the API on port 8000.
 
-Any small Linux VPS with Docker works. Two requirements before real bags upload:
+For a public server add HTTPS with the production add-on, which puts Caddy in front of the API and
+gets Let's Encrypt certificates by itself (set `VWATCH_HOSTS` in `.env` first):
 
-- Put HTTPS in front of it, for example Caddy or a cloud load balancer. Tokens and keys travel in headers.
-- Back up the `pgdata` volume, for example a nightly `pg_dump`.
+```
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+On a fresh Debian VM, copy this folder to `/opt/vwatch/backend` and run `sudo sh deploy/setup-vm.sh` first:
+it installs Docker, adds 1 GB of swap and a nightly `pg_dump` backup (`deploy/backup.sh`, kept 14 days in `backups/`).
+
+## Current deployment
+
+| | |
+| --- | --- |
+| Address | https://35-208-93-0.sslip.io (dashboard at `/`) |
+| Google Cloud | project `mergeconflict-vwatch` (organisation mergeconflict.co.in), VM `vwatch`, `e2-micro`, `us-central1-a` |
+| IP | static `35.208.93.0` (`vwatch-ip`, standard tier) |
+| Cost | VM and 30 GB disk in the free tier; the static IP is about $3.60 a month. Budget alert "VWatch monthly" at ₹500. |
+| Secrets | `backend/.env.production` on the deploying laptop (git-ignored) and `/opt/vwatch/backend/.env` on the VM |
+| Firewall | 80/443 open; SSH only through Google IAP; the API port is not published |
+
+Common tasks (from a machine with `gcloud` signed in):
+
+```
+# shell on the server
+gcloud compute ssh vwatch --zone us-central1-a --project mergeconflict-vwatch --tunnel-through-iap
+cd /opt/vwatch/backend
+alias dc='sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml'
+
+dc exec api python -m app.manage create-device bag-01 "Bag 1"   # prints the bag key once
+dc exec api python -m app.manage list-devices
+dc logs --tail 50 api
+dc up -d --build                                                  # after copying new code
+```
+
+To use `vwatch.mergeconflict.co.in` instead: add an `A` record `vwatch` → `35.208.93.0` at the domain's DNS
+(GoDaddy), then set `VWATCH_HOSTS=vwatch.mergeconflict.co.in, 35-208-93-0.sslip.io` in the VM's `.env`
+and run `dc up -d`. Keep the sslip.io name until every bag has been switched to the new address.
 
 ## Manage bags
 
