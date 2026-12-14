@@ -25,11 +25,30 @@ object Config {
     /** A track that is unseen this long is closed and written to the log. */
     const val TRACK_TIMEOUT_MS = 1500L
 
+    /**
+     * A face with a new ML Kit ID is the same person as a face lost within
+     * [TRACK_TIMEOUT_MS] if its centre moved at most this many face widths...
+     */
+    const val REID_MAX_SHIFT_FACES = 1.5f
+
+    /** ...and its width changed by at most this factor. */
+    const val REID_MAX_SIZE_RATIO = 1.5f
+
     /** Longest gap between two sightings that still adds to facing time. */
     const val MAX_FRAME_GAP_MS = 500L
 
-    /** A track must last this many frames to count as a person (filters one-frame false detections). */
+    /** A track must be seen in this many frames to count as a person (filters one-frame false detections)... */
     const val MIN_FRAMES_FOR_OTS = 3
+
+    /** ...and be detected in at least this share of the frames since it first appeared. */
+    const val MIN_HIT_RATIO = 0.4f
+
+    /**
+     * Least detail (Laplacian variance of the face box) for a detection to count.
+     * Phantom faces on dark or blank scenes measure 1-2; check real faces' values
+     * (mean_sharpness in tracks.csv) in the field test before raising this.
+     */
+    const val MIN_FACE_SHARPNESS = 4.0
 
     /** Smile probability that counts as a positive reaction while viewing. */
     const val SMILE_THRESHOLD = 0.6f

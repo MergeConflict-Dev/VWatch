@@ -10,6 +10,10 @@ class AudienceTrackerTest {
     private fun face(id: Int?, yaw: Float = 0f, pitch: Float = 0f, smile: Float? = 0.1f, width: Float = 64f) =
         FaceObs(id, 100f, 100f, 100f + width, 100f + width, yaw, pitch, 0f, smile, 50.0)
 
+    /** A face whose top-left corner is at [x], [y] (image 480 x 640). */
+    private fun faceAt(id: Int, x: Float, y: Float = 100f, width: Float = 64f, yaw: Float = 0f, sharp: Double = 50.0) =
+        FaceObs(id, x, y, x + width, y + width, yaw, 0f, 0f, 0.1f, sharp)
+
     private fun frame(t: Long, vararg faces: FaceObs) =
         FrameResult(t, 480, 640, 90, faces.toList(), 20, 120.0)
 
@@ -88,7 +92,7 @@ class AudienceTrackerTest {
         val ended = tr.update(frame(1200 + Config.TRACK_TIMEOUT_MS + 100))
         assertEquals(1, ended.size)
         val s = ended[0]
-        assertEquals(3, s.trackId)
+        assertEquals(1, s.trackId) // person number, not the ML Kit ID
         assertTrue(s.isViewer)
         assertTrue(s.positiveReaction)
         assertTrue(s.facingMs >= 1000)
@@ -114,7 +118,10 @@ class AudienceTrackerTest {
         }
         assertEquals(2, tr.otsTotal)
         assertEquals(1, tr.viewersTotal)
-        assertEquals(setOf(1), tr.activeViewerIds())
+        assertEquals(
+            mapOf(1 to AudienceTracker.Label(1, true), 2 to AudienceTracker.Label(2, false)),
+            tr.labels(),
+        )
     }
 
     @Test
@@ -134,5 +141,130 @@ class AudienceTrackerTest {
         assertEquals(1.0f, s.minDistanceM!!, 0.001f)
         // Smallest face 32 px of 640 = 0.05 -> 4.0 m
         assertEquals(4.0f, s.maxDistanceM!!, 0.001f)
+    }
+
+    // ---- ML Kit ID changes for the same person ----
+
+    @Test
+    fun newIdForSamePersonMidLookIsOnePerson() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 100f) }
+        tr.feed(666, 3000) { faceAt(2, 104f) }
+        tr.feed(3066, 5000) { faceAt(3, 98f) }
+        assertEquals(1, tr.otsTotal)
+        assertEquals(1, tr.viewersTotal)
+        assertEquals(2, tr.reidMerges)
+        val s = tr.finishAll().single()
+        assertEquals(1, s.trackId)
+        assertTrue("facing time carries over", s.facingMs >= 4900)
+    }
+
+    @Test
+    fun newIdAfterShortDropoutStillJoins() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 100f) }
+        // Not detected for about 1 s, then back with a new ID a little to the side.
+        tr.update(frame(1000))
+        tr.feed(1600, 2400) { faceAt(2, 140f) }
+        assertEquals(1, tr.otsTotal)
+        assertEquals(1, tr.reidMerges)
+    }
+
+    @Test
+    fun newIdFarAwayIsANewPerson() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 50f) }
+        tr.feed(666, 1300) { faceAt(2, 350f) }
+        assertEquals(2, tr.otsTotal)
+        assertEquals(0, tr.reidMerges)
+    }
+
+    @Test
+    fun muchBiggerFaceInSamePlaceIsANewPerson() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 100f, width = 64f) }
+        tr.feed(666, 1300) { faceAt(2, 70f, width = 128f) }
+        assertEquals(2, tr.otsTotal)
+    }
+
+    @Test
+    fun newIdAfterTrackTimedOutIsANewPerson() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 100f) }
+        tr.update(frame(600 + Config.TRACK_TIMEOUT_MS + 100))
+        tr.feed(2400, 3000) { faceAt(2, 100f) }
+        assertEquals(2, tr.otsTotal)
+        assertEquals(0, tr.reidMerges)
+    }
+
+    @Test
+    fun twoPeopleSideBySideAreNeverMerged() {
+        val tr = AudienceTracker()
+        var t = 0L
+        while (t <= 1500) {
+            tr.update(frame(t, faceAt(1, 100f), faceAt(2, 170f)))
+            t += 66
+        }
+        assertEquals(2, tr.otsTotal)
+        assertEquals(0, tr.reidMerges)
+    }
+
+    @Test
+    fun lostFaceJoinsOnlyTheClosestOfTwoNewOnes() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 100f) }
+        var t = 666L
+        while (t <= 1300) {
+            tr.update(frame(t, faceAt(5, 180f), faceAt(6, 110f)))
+            t += 66
+        }
+        assertEquals(2, tr.otsTotal)
+        assertEquals(1, tr.reidMerges)
+        assertEquals(1, tr.labels()[6]?.person)
+        assertEquals(2, tr.labels()[5]?.person)
+    }
+
+    @Test
+    fun phantomFacesThatFlashOnceEachAreNotCounted() {
+        // Dark, blank scene: a "face" with a fresh ID in one frame out of every six.
+        val tr = AudienceTracker()
+        var t = 0L
+        var id = 100
+        for (i in 0 until 90) {
+            if (i % 6 == 0) tr.update(frame(t, faceAt(id++, 100f, width = 300f)))
+            else tr.update(frame(t))
+            t += 66
+        }
+        assertEquals(0, tr.otsTotal)
+        assertEquals(0, tr.viewersTotal)
+        assertTrue(tr.finishAll().isEmpty())
+    }
+
+    @Test
+    fun faceDetectedEveryOtherFrameStillCounts() {
+        // A distant face the detector finds only half the time.
+        val tr = AudienceTracker()
+        var t = 0L
+        for (i in 0 until 40) {
+            if (i % 2 == 0) tr.update(frame(t, faceAt(1, 100f, width = 30f)))
+            else tr.update(frame(t))
+            t += 66
+        }
+        assertEquals(1, tr.otsTotal)
+        assertEquals(1, tr.viewersTotal)
+    }
+
+    @Test
+    fun blankBoxesAreIgnored() {
+        // What the phone saw facing a dark surface: steady "faces" with no detail in them.
+        val tr = AudienceTracker()
+        var t = 0L
+        while (t <= 3000) {
+            tr.update(frame(t, faceAt(1, 100f, width = 330f, sharp = 1.5), faceAt(2, 0f, width = 310f, sharp = 2.0)))
+            t += 66
+        }
+        assertEquals(0, tr.otsTotal)
+        assertEquals(0, tr.facesNow)
+        assertTrue(tr.blankRejected > 0)
     }
 }

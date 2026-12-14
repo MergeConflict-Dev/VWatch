@@ -19,7 +19,7 @@ class OverlayView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private var frame: FrameResult? = null
-    private var viewerIds: Set<Int> = emptySet()
+    private var labels: Map<Int, AudienceTracker.Label> = emptyMap()
     private var show = true
     private var distanceOf: (Float) -> Float? = { null }
     private var isFacing: (FaceObs) -> Boolean = { false }
@@ -37,13 +37,13 @@ class OverlayView @JvmOverloads constructor(
 
     fun update(
         frame: FrameResult,
-        viewerIds: Set<Int>,
+        labels: Map<Int, AudienceTracker.Label>,
         show: Boolean,
         isFacing: (FaceObs) -> Boolean,
         distanceOf: (Float) -> Float?,
     ) {
         this.frame = frame
-        this.viewerIds = viewerIds
+        this.labels = labels
         this.show = show
         this.isFacing = isFacing
         this.distanceOf = distanceOf
@@ -61,7 +61,8 @@ class OverlayView @JvmOverloads constructor(
         val dy = (height - f.imageHeight * scale) / 2f
 
         for (face in f.faces) {
-            val viewer = face.trackingId != null && face.trackingId in viewerIds
+            val tag = face.trackingId?.let { labels[it] }
+            val viewer = tag?.viewer == true
             val facing = isFacing(face)
             val color = when {
                 viewer -> Color.YELLOW
@@ -78,8 +79,8 @@ class OverlayView @JvmOverloads constructor(
 
             val dist = distanceOf(f.widthFraction(face))?.let { String.format(Locale.US, " %.1fm", it) } ?: ""
             val text = String.format(
-                Locale.US, "#%s yaw %.0f%s%s",
-                face.trackingId?.toString() ?: "?", face.yaw, dist, if (viewer) " VIEWER" else "",
+                Locale.US, "P%s yaw %.0f%s%s",
+                tag?.person?.toString() ?: "?", face.yaw, dist, if (viewer) " VIEWER" else "",
             )
             val textW = label.measureText(text)
             val textH = label.textSize

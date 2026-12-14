@@ -20,7 +20,12 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import android.hardware.camera2.CameraCharacteristics
+import android.util.Log
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -38,6 +43,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.atan
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -84,6 +90,9 @@ class MainActivity : ComponentActivity() {
     @Volatile private var bagMode = false
     @Volatile private var zoomRatio = 1f
     @Volatile private var minZoomRatio = 1f
+    /** Rear cameras found at start-up; [wideCam] is a separate camera wider than [mainCam]. */
+    @Volatile private var mainCam: RearLens? = null
+    @Volatile private var wideCam: RearLens? = null
 
     // ---- Main-thread state ----
     private var sessionActive = false
@@ -97,16 +106,22 @@ class MainActivity : ComponentActivity() {
         val ots: Int = 0,
         val viewers: Int = 0,
         val positive: Int = 0,
+        val idFixes: Int = 0,
         val fps: Double = 0.0,
         val inferMs: Double = 0.0,
         val luma: Double = 0.0,
     )
 
+    /** A rear camera the app can open, with its horizontal field of view. */
+    private data class RearLens(val id: String, val fovDeg: Float)
+
     private var wideLens: Boolean
         get() = prefs.getBoolean("wide_lens", true)
         set(v) { prefs.edit().putBoolean("wide_lens", v).apply() }
 
-    private val lensLabel: String get() = if (wideLens) "wide" else "main"
+    /** The lens in use: "wide" only when a wider view is really available. */
+    private val lensLabel: String
+        get() = if (wideLens && (wideCam != null || minZoomRatio < 1f)) "wide" else "main"
 
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else statsText.text = "Camera permission is needed to run the test."
@@ -130,8 +145,7 @@ class MainActivity : ComponentActivity() {
         btnSession.setOnClickListener { if (sessionActive) stopSession() else startSession() }
         btnLens.setOnClickListener {
             wideLens = !wideLens
-            calibK = loadCalibration()
-            applyLens()
+            bindUseCases()
         }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { showCalibrationDialog() }
         findViewById<Button>(R.id.btnBag).setOnClickListener { setBagMode(true) }
@@ -186,7 +200,9 @@ class MainActivity : ComponentActivity() {
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            cameraProvider = future.get()
+            val provider = future.get()
+            cameraProvider = provider
+            findRearLenses(provider)
             bindUseCases()
         }, ContextCompat.getMainExecutor(this))
     }
@@ -223,22 +239,60 @@ class MainActivity : ComponentActivity() {
             }
         }
         try {
-            camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *useCases.toTypedArray())
+            camera = provider.bindToLifecycle(this, selectorFor(lensToOpen()), *useCases.toTypedArray())
             applyLens()
         } catch (e: Exception) {
             statsText.text = "Camera failed to start: ${e.message}"
         }
     }
 
-    /** Ultra-wide is reached through zoom below 1x on phones whose back camera is a logical multi-camera. */
+    /**
+     * Lists the rear cameras and their field of view. Many phones (OnePlus, Samsung,
+     * Xiaomi) expose the ultra-wide as its own camera; others (Pixel) only through
+     * zoom below 1x on the main camera, which [applyLens] handles.
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun findRearLenses(provider: ProcessCameraProvider) {
+        val infos = provider.availableCameraInfos
+        fun idOf(info: CameraInfo) = Camera2CameraInfo.from(info).cameraId
+        val rear = infos.filter { it.lensFacing == CameraSelector.LENS_FACING_BACK }.mapNotNull { info ->
+            val c2 = Camera2CameraInfo.from(info)
+            val focal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.minOrNull() ?: return@mapNotNull null
+            val sensor = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                ?: return@mapNotNull null
+            val side = maxOf(sensor.width, sensor.height).toDouble()
+            RearLens(c2.cameraId, Math.toDegrees(2 * atan(side / (2 * focal))).toFloat())
+        }
+        val defaultId = runCatching { CameraSelector.DEFAULT_BACK_CAMERA.filter(infos).firstOrNull() }
+            .getOrNull()?.let(::idOf)
+        val mainLens = rear.firstOrNull { it.id == defaultId } ?: rear.firstOrNull()
+        mainCam = mainLens
+        wideCam = mainLens?.let { m -> rear.filter { it.fovDeg > m.fovDeg * WIDER_BY }.maxByOrNull { it.fovDeg } }
+        Log.i(TAG, "Rear cameras: ${rear.joinToString { "${it.id} %.0f°".format(Locale.US, it.fovDeg) }}; " +
+            "main=${mainCam?.id} wide=${wideCam?.id}")
+    }
+
+    private fun lensToOpen(): RearLens? = if (wideLens) wideCam ?: mainCam else mainCam
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun selectorFor(lens: RearLens?): CameraSelector {
+        lens ?: return CameraSelector.DEFAULT_BACK_CAMERA
+        return CameraSelector.Builder()
+            .addCameraFilter { infos -> infos.filter { Camera2CameraInfo.from(it).cameraId == lens.id } }
+            .build()
+    }
+
+    /** With no separate ultra-wide camera, a wide view comes from zoom below 1x, if the phone offers it. */
     private fun applyLens() {
         val cam = camera ?: return
         val zoom = cam.cameraInfo.zoomState
         val apply = { s: ZoomState ->
             minZoomRatio = s.minZoomRatio
-            val ratio = if (wideLens) s.minZoomRatio else 1f
+            val ratio = if (wideLens && wideCam == null) s.minZoomRatio else 1f
             cam.cameraControl.setZoomRatio(ratio)
             zoomRatio = ratio
+            calibK = loadCalibration()
         }
         val current = zoom.value
         if (current != null) {
@@ -265,6 +319,13 @@ class MainActivity : ComponentActivity() {
         inferEma = ema(inferEma, frame.inferenceMs.toDouble())
         lumaEma = ema(lumaEma, frame.meanLuma)
 
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            // Diagnostics only (enable with: adb shell setprop log.tag.VWatch DEBUG). Numbers, never images.
+            Log.d(TAG, "frame ${frame.timestampMs} " + frame.faces.joinToString(" ") { f ->
+                String.format(Locale.US, "id=%s x=%.0f y=%.0f w=%.0f yaw=%.0f sharp=%.0f",
+                    f.trackingId, f.left, f.top, f.width, f.yaw, f.sharpness)
+            })
+        }
         val ended = tracker.update(frame)
         stats?.onFrame(frame)
         logger?.let { lg -> ended.forEach { lg.logTrack(it, lensLabel) } }
@@ -276,14 +337,15 @@ class MainActivity : ComponentActivity() {
             ots = tracker.otsTotal,
             viewers = tracker.viewersTotal,
             positive = tracker.positiveTotal,
+            idFixes = tracker.reidMerges,
             fps = fpsEma,
             inferMs = inferEma,
             luma = lumaEma,
         )
-        val viewerIds = tracker.activeViewerIds()
+        val labels = tracker.labels()
         val t = tracker
         val showOverlay = !bagMode && analysisRotation == Surface.ROTATION_0
-        main.post { overlay.update(frame, viewerIds, showOverlay, t::isFacing, ::distanceFor) }
+        main.post { overlay.update(frame, labels, showOverlay, t::isFacing, ::distanceFor) }
     }
 
     private fun ema(prev: Double, x: Double) = if (prev == 0.0) x else prev * 0.9 + x * 0.1
@@ -357,17 +419,22 @@ class MainActivity : ComponentActivity() {
             val s = (System.currentTimeMillis() - sessionStartMs) / 1000
             String.format(Locale.US, "REC %02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
         } else "not recording"
-        val lens = if (wideLens && minZoomRatio >= 1f) "wide unavailable (min zoom 1.0x)" else
-            String.format(Locale.US, "%s %.2fx", lensLabel, zoomRatio)
+        val open = lensToOpen()
+        val lens = when {
+            wideLens && wideCam == null && minZoomRatio >= 1f -> "wide unavailable, using main"
+            open != null && zoomRatio == 1f ->
+                String.format(Locale.US, "%s (camera %s, %.0f°)", lensLabel, open.id, open.fovDeg)
+            else -> String.format(Locale.US, "%s %.2fx", lensLabel, zoomRatio)
+        }
         val rot = when (analysisRotation) {
             Surface.ROTATION_90 -> "90"; Surface.ROTATION_180 -> "180"; Surface.ROTATION_270 -> "270"; else -> "0"
         }
         val text = String.format(
             Locale.US,
-            "%s\nFaces now %d | facing %d\nOTS %d | Viewers %d (%d%%) | Smiles %d\n" +
+            "%s\nFaces now %d | facing %d | ID fixes %d\nOTS %d | Viewers %d (%d%%) | Smiles %d\n" +
                 "FPS %.1f | infer %.0f ms | light %.0f\nLens %s | rot %s\n" +
                 "Battery %d%%%s %.1f°C | thermal %s\nDistance calibration: %s",
-            session, l.facesNow, l.facingNow, l.ots, l.viewers, viewRate, l.positive,
+            session, l.facesNow, l.facingNow, l.idFixes, l.ots, l.viewers, viewRate, l.positive,
             l.fps, l.inferMs, l.luma, lens, rot,
             h.batteryPct, if (h.charging) "+" else "", h.batteryTempC, DeviceHealth.thermalName(h.thermalStatus),
             if (calibK != null) "set" else "not set",
@@ -451,4 +518,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    private companion object {
+        const val TAG = "VWatch"
+        /** A separate rear camera counts as the wide lens if its view is at least this much wider. */
+        const val WIDER_BY = 1.15f
+    }
 }

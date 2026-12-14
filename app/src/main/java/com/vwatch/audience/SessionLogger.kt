@@ -119,6 +119,8 @@ class SessionStats(private val startMs: Long, private val startHealth: DeviceHea
             appendLine("positive_reactions=${t.positiveTotal}")
             appendLine("flicker_tracks_ignored=${t.flickerTotal}")
             appendLine("untracked_detections=${t.untrackedDetections}")
+            appendLine("id_changes_merged=${t.reidMerges}")
+            appendLine("blank_detections_ignored=${t.blankRejected}")
             appendLine()
             appendLine("frames_analysed=$frames")
             appendLine("avg_fps=${f(if (seconds > 0) frames / seconds else 0.0)}")

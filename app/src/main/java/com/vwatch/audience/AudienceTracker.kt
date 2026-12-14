@@ -1,15 +1,25 @@
 package com.vwatch.audience
 
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Turns per-frame face detections into audience counts.
  *
- * - OTS (opportunity to see): a tracked face that lasts at least [minFramesForOts] frames.
+ * - OTS (opportunity to see): a tracked face seen in at least [minFramesForOts] frames,
+ *   and in at least [minHitRatio] of the frames since it first appeared. The ratio
+ *   rejects phantom faces the detector sees for one frame at a time (common on dark
+ *   or blank scenes), which would otherwise build up frames through re-identification.
  * - Viewer: an OTS whose cumulative facing time reaches [viewDwellMs].
  * - Positive reaction: a viewer whose smile score reached [smileThreshold] while facing.
  *
- * Holds only numbers per ML Kit tracking ID, never images. Not thread-safe:
+ * ML Kit sometimes gives the same face a new tracking ID mid-look (after a
+ * missed frame or a fast head turn). Counting by ML Kit ID alone would count one
+ * person several times, so each track is a "person" with its own number, and a new
+ * ML Kit ID that appears where a recently lost face was, at a similar size, is
+ * joined to that person instead of starting a new one ([reidMerges] counts these).
+ *
+ * Holds only numbers per track, never images. Not thread-safe:
  * call from one thread (the analysis thread).
  */
 class AudienceTracker(
@@ -19,12 +29,24 @@ class AudienceTracker(
     private val trackTimeoutMs: Long = Config.TRACK_TIMEOUT_MS,
     private val maxFrameGapMs: Long = Config.MAX_FRAME_GAP_MS,
     private val minFramesForOts: Int = Config.MIN_FRAMES_FOR_OTS,
+    private val minHitRatio: Float = Config.MIN_HIT_RATIO,
+    /** Faces with less detail than this (Laplacian variance) are phantoms on blank or dark scenes. */
+    private val minSharpness: Double = Config.MIN_FACE_SHARPNESS,
     private val smileThreshold: Float = Config.SMILE_THRESHOLD,
+    /** How far a lost face may move before reappearing, in face widths. */
+    private val reidMaxShift: Float = Config.REID_MAX_SHIFT_FACES,
+    /** Largest size change (bigger / smaller face width) for a reappearing face. */
+    private val reidMaxSizeRatio: Float = Config.REID_MAX_SIZE_RATIO,
     /** Face width fraction -> metres, or null when not calibrated. */
     private val distanceOf: (Float) -> Float? = { null },
 ) {
-    private class Track(val id: Int, val firstSeenMs: Long) {
+    private class Track(val id: Int, var mlKitId: Int, val firstSeenMs: Long, val firstFrame: Long) {
+        var isOts = false
         var lastSeenMs = firstSeenMs
+        /** Last box, as fractions of the image's longer side. */
+        var cx = 0f
+        var cy = 0f
+        var w = 0f
         var frames = 0
         var facingFrames = 0
         var facingMs = 0L
@@ -64,7 +86,16 @@ class AudienceTracker(
         val durationMs: Long get() = endMs - startMs
     }
 
+    /** Open tracks by person number. */
     private val active = HashMap<Int, Track>()
+    /** Open tracks by the ML Kit ID they currently carry. */
+    private val byMlKitId = HashMap<Int, Track>()
+    private var nextPersonId = 1
+    /** Frames fed so far, including frames with no faces. */
+    private var frameNo = 0L
+
+    /** What the overlay shows for a face on screen now. */
+    data class Label(val person: Int, val viewer: Boolean)
 
     var otsTotal = 0; private set
     var viewersTotal = 0; private set
@@ -75,24 +106,39 @@ class AudienceTracker(
     var untrackedDetections = 0L; private set
     var facesNow = 0; private set
     var facingNow = 0; private set
+    /** Detections ignored because the box held almost no detail (phantoms on blank scenes). */
+    var blankRejected = 0L; private set
+    /** Times a new ML Kit ID was recognised as a person already being tracked. */
+    var reidMerges = 0; private set
 
     fun isFacing(f: FaceObs): Boolean = abs(f.yaw) <= yawLimit && abs(f.pitch) <= pitchLimit
 
-    /** IDs of tracks on screen now that already count as viewers. */
-    fun activeViewerIds(): Set<Int> = active.values.filter { it.isViewer }.map { it.id }.toSet()
+    /** Person number and viewer state of each open track, keyed by its current ML Kit ID. */
+    fun labels(): Map<Int, Label> = byMlKitId.mapValues { (_, t) -> Label(t.id, t.isViewer) }
 
     /** Feed one frame. Returns tracks that ended (timed out) on this frame. */
     fun update(frame: FrameResult): List<TrackSummary> {
         val now = frame.timestampMs
-        facesNow = frame.faces.size
+        frameNo++
+        val faces = frame.faces.filter { it.sharpness >= minSharpness }
+        blankRejected += frame.faces.size - faces.size
+        facesNow = faces.size
         facingNow = 0
-        for (f in frame.faces) {
+        val longSide = maxOf(frame.imageWidth, frame.imageHeight).toFloat()
+        reidentify(faces, longSide, now)
+        for (f in faces) {
             val id = f.trackingId
             if (id == null) {
                 untrackedDetections++
                 continue
             }
-            val t = active.getOrPut(id) { Track(id, now) }
+            val t = byMlKitId[id] ?: Track(nextPersonId++, id, now, frameNo).also {
+                active[it.id] = it
+                byMlKitId[id] = it
+            }
+            t.cx = (f.left + f.right) / 2f / longSide
+            t.cy = (f.top + f.bottom) / 2f / longSide
+            t.w = f.width / longSide
             val dt = if (t.frames == 0) 0L else (now - t.lastSeenMs).coerceIn(0L, maxFrameGapMs)
             t.frames++
             t.lastSeenMs = now
@@ -115,8 +161,13 @@ class AudienceTracker(
                 if (s != null && s > t.maxSmile) t.maxSmile = s
             }
 
-            if (t.frames == minFramesForOts) otsTotal++
-            if (!t.isViewer && t.frames >= minFramesForOts && t.facingMs >= viewDwellMs) {
+            if (!t.isOts && t.frames >= minFramesForOts &&
+                t.frames >= minHitRatio * (frameNo - t.firstFrame + 1)
+            ) {
+                t.isOts = true
+                otsTotal++
+            }
+            if (!t.isViewer && t.isOts && t.facingMs >= viewDwellMs) {
                 t.isViewer = true
                 viewersTotal++
             }
@@ -128,21 +179,69 @@ class AudienceTracker(
         return expire(now)
     }
 
+    /**
+     * Joins faces with a new ML Kit ID to open tracks that lost theirs: a track
+     * whose ID is missing from this frame, last seen close by at a similar size.
+     * Closest pairs are joined first, each track and face at most once; faces
+     * left over become new people.
+     */
+    private fun reidentify(faces: List<FaceObs>, longSide: Float, now: Long) {
+        val idsNow = faces.mapNotNullTo(HashSet()) { it.trackingId }
+        val newFaces = faces.filter { it.trackingId != null && it.trackingId !in byMlKitId && it.width > 0f }
+        if (newFaces.isEmpty()) return
+        val lost = active.values.filter {
+            it.mlKitId !in idsNow && it.w > 0f && it.lastSeenMs < now && now - it.lastSeenMs <= trackTimeoutMs
+        }
+        if (lost.isEmpty()) return
+
+        class Pair(val face: FaceObs, val track: Track, val dist: Float)
+        val pairs = ArrayList<Pair>()
+        for (f in newFaces) {
+            val cx = (f.left + f.right) / 2f / longSide
+            val cy = (f.top + f.bottom) / 2f / longSide
+            val w = f.width / longSide
+            for (t in lost) {
+                val bigger = maxOf(w, t.w)
+                if (bigger / minOf(w, t.w) > reidMaxSizeRatio) continue
+                val dist = hypot(cx - t.cx, cy - t.cy)
+                if (dist <= reidMaxShift * bigger) pairs += Pair(f, t, dist)
+            }
+        }
+        pairs.sortBy { it.dist }
+        val usedFaces = HashSet<Int>()
+        val usedTracks = HashSet<Track>()
+        for (p in pairs) {
+            val id = p.face.trackingId!!
+            if (id in usedFaces || p.track in usedTracks) continue
+            usedFaces += id
+            usedTracks += p.track
+            byMlKitId.remove(p.track.mlKitId)
+            p.track.mlKitId = id
+            byMlKitId[id] = p.track
+            reidMerges++
+        }
+    }
+
     /** Close tracks not seen for longer than the timeout. */
     fun expire(now: Long): List<TrackSummary> {
         val ended = active.values.filter { now - it.lastSeenMs > trackTimeoutMs }
-        return ended.mapNotNull { active.remove(it.id); finalize(it) }
+        return ended.mapNotNull { close(it); finalize(it) }
     }
 
     /** Close every open track (end of session). */
     fun finishAll(): List<TrackSummary> {
         val all = active.values.toList()
-        active.clear()
+        all.forEach(::close)
         return all.mapNotNull { finalize(it) }
     }
 
+    private fun close(t: Track) {
+        active.remove(t.id)
+        if (byMlKitId[t.mlKitId] === t) byMlKitId.remove(t.mlKitId)
+    }
+
     private fun finalize(t: Track): TrackSummary? {
-        if (t.frames < minFramesForOts) {
+        if (!t.isOts) {
             flickerTotal++
             return null
         }
