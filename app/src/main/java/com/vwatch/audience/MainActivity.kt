@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,7 +15,6 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -59,11 +59,21 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var previewView: PreviewView
     private lateinit var overlay: OverlayView
-    private lateinit var statsText: TextView
+    private lateinit var message: TextView
+    private lateinit var recPill: TextView
+    private lateinit var valViewers: TextView
+    private lateinit var valOts: TextView
+    private lateinit var valRate: TextView
+    private lateinit var valSmiles: TextView
+    private lateinit var uploadPill: TextView
+    private lateinit var phonePill: TextView
+    private lateinit var diag: TextView
     private lateinit var bagOverlay: View
-    private lateinit var bagText: TextView
-    private lateinit var btnSession: Button
-    private lateinit var btnLens: Button
+    private lateinit var bagSession: TextView
+    private lateinit var bagViewers: TextView
+    private lateinit var bagDetail: TextView
+    private lateinit var btnSession: TextView
+    private lateinit var btnLens: TextView
 
     private val prefs by lazy { getSharedPreferences("vwatch", MODE_PRIVATE) }
     private val main = Handler(Looper.getMainLooper())
@@ -130,7 +140,7 @@ class MainActivity : ComponentActivity() {
         get() = if (wideLens && (wideCam != null || minZoomRatio < 1f)) "wide" else "main"
 
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else statsText.text = "Camera permission is needed to run the test."
+        if (granted) startCamera() else showMessage("VWatch needs the camera to count viewers.\n\nAllow camera access in Settings → Apps → VWatch → Permissions.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,9 +150,19 @@ class MainActivity : ComponentActivity() {
 
         previewView = findViewById(R.id.previewView)
         overlay = findViewById(R.id.overlay)
-        statsText = findViewById(R.id.stats)
+        message = findViewById(R.id.message)
+        recPill = findViewById(R.id.recPill)
+        valViewers = findViewById(R.id.valViewers)
+        valOts = findViewById(R.id.valOts)
+        valRate = findViewById(R.id.valRate)
+        valSmiles = findViewById(R.id.valSmiles)
+        uploadPill = findViewById(R.id.uploadPill)
+        phonePill = findViewById(R.id.phonePill)
+        diag = findViewById(R.id.diag)
         bagOverlay = findViewById(R.id.bagOverlay)
-        bagText = findViewById(R.id.bagText)
+        bagSession = findViewById(R.id.bagSession)
+        bagViewers = findViewById(R.id.bagViewers)
+        bagDetail = findViewById(R.id.bagDetail)
         btnSession = findViewById(R.id.btnSession)
         btnLens = findViewById(R.id.btnLens)
         health = DeviceHealth(this)
@@ -159,10 +179,10 @@ class MainActivity : ComponentActivity() {
             wideLens = !wideLens
             bindUseCases()
         }
-        findViewById<Button>(R.id.btnCalibrate).setOnClickListener { showCalibrationDialog() }
-        findViewById<Button>(R.id.btnServer).setOnClickListener { showServerDialog() }
-        findViewById<Button>(R.id.btnBag).setOnClickListener { setBagMode(true) }
-        findViewById<Button>(R.id.btnShare).setOnClickListener { shareLastSession() }
+        findViewById<View>(R.id.btnCalibrate).setOnClickListener { showCalibrationDialog() }
+        findViewById<View>(R.id.btnServer).setOnClickListener { showServerDialog() }
+        findViewById<View>(R.id.btnBag).setOnClickListener { setBagMode(true) }
+        findViewById<View>(R.id.btnShare).setOnClickListener { shareLastSession() }
         bagOverlay.setOnLongClickListener { setBagMode(false); true }
 
         orientationListener = object : OrientationEventListener(this) {
@@ -256,7 +276,7 @@ class MainActivity : ComponentActivity() {
             camera = provider.bindToLifecycle(this, selectorFor(lensToOpen()), *useCases.toTypedArray())
             applyLens()
         } catch (e: Exception) {
-            statsText.text = "Camera failed to start: ${e.message}"
+            showMessage("The camera could not start.\n\n${e.message}")
         }
     }
 
@@ -388,12 +408,14 @@ class MainActivity : ComponentActivity() {
         lastSessionDir = dir
         tick = 0
         btnSession.text = "Stop session"
+        btnSession.setBackgroundResource(R.drawable.btn_stop)
         toast("Session $id started")
     }
 
     private fun stopSession() {
         sessionActive = false
         btnSession.text = "Start session"
+        btnSession.setBackgroundResource(R.drawable.btn_start)
         val h = health.read()
         val lens = lensLabel
         analysisExecutor.execute {
@@ -429,39 +451,70 @@ class MainActivity : ComponentActivity() {
 
     private fun renderStats(h: DeviceHealth.Snapshot) {
         val l = live
-        val viewRate = if (l.ots > 0) 100 * l.viewers / l.ots else 0
-        val session = if (sessionActive) {
-            val s = (System.currentTimeMillis() - sessionStartMs) / 1000
-            String.format(Locale.US, "REC %02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
-        } else "not recording"
+        val elapsed = if (sessionActive) {
+            val sec = (System.currentTimeMillis() - sessionStartMs) / 1000
+            String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, (sec / 60) % 60, sec % 60)
+        } else null
+
+        recPill.text = if (elapsed != null) "REC  $elapsed" else "Ready"
+        tintDot(recPill, if (elapsed != null) R.color.status_bad else R.color.text_muted)
+
+        valViewers.text = l.viewers.toString()
+        valOts.text = l.ots.toString()
+        valRate.text = if (l.ots > 0) "${100 * l.viewers / l.ots}%" else "–"
+        valSmiles.text = l.positive.toString()
+
+        uploadPill.text = uploadText()
+        tintDot(uploadPill, uploadColor())
+        val temp = if (h.batteryTempC.isNaN()) "" else String.format(Locale.US, " · %.0f°C", h.batteryTempC)
+        phonePill.text = "${h.batteryPct}%${if (h.charging) "+" else ""}$temp"
+        phonePill.setTextColor(getColor(
+            if (h.thermalStatus >= 3 || h.batteryTempC >= 45f) R.color.status_bad
+            else if (h.thermalStatus >= 2 || h.batteryTempC >= 40f) R.color.status_warn
+            else R.color.text_primary
+        ))
+
         val open = lensToOpen()
         val lens = when {
-            wideLens && wideCam == null && minZoomRatio >= 1f -> "wide unavailable, using main"
-            open != null && zoomRatio == 1f ->
-                String.format(Locale.US, "%s (camera %s, %.0f°)", lensLabel, open.id, open.fovDeg)
+            wideLens && wideCam == null && minZoomRatio >= 1f -> "main (no wide)"
+            open != null && zoomRatio == 1f -> String.format(Locale.US, "%s %.0f°", lensLabel, open.fovDeg)
             else -> String.format(Locale.US, "%s %.2fx", lensLabel, zoomRatio)
         }
-        val rot = when (analysisRotation) {
-            Surface.ROTATION_90 -> "90"; Surface.ROTATION_180 -> "180"; Surface.ROTATION_270 -> "270"; else -> "0"
-        }
-        val text = String.format(
+        btnLens.text = if (lensLabel == "wide") "Wide lens" else "Main lens"
+        diag.text = String.format(
             Locale.US,
-            "%s\nFaces now %d | facing %d | ID fixes %d\nOTS %d | Viewers %d (%d%%) | Smiles %d\n" +
-                "FPS %.1f | infer %.0f ms | light %.0f\nLens %s | rot %s\n" +
-                "Battery %d%%%s %.1f°C | thermal %s\nDistance calibration: %s\nUpload %s",
-            session, l.facesNow, l.facingNow, l.idFixes, l.ots, l.viewers, viewRate, l.positive,
-            l.fps, l.inferMs, l.luma, lens, rot,
-            h.batteryPct, if (h.charging) "+" else "", h.batteryTempC, DeviceHealth.thermalName(h.thermalStatus),
-            if (calibK != null) "set" else "not set",
-            uploadLine(),
+            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f\n%s · %s · heat %s",
+            l.facesNow, l.facingNow, l.idFixes,
+            l.fps, l.inferMs, l.luma,
+            lens, if (calibK != null) "distance set" else "no distance cal.",
+            DeviceHealth.thermalName(h.thermalStatus),
         )
-        statsText.text = text
+
         if (bagMode) {
-            bagText.text = String.format(
-                Locale.US, "%s\nOTS %d  Viewers %d\n%.1f°C  %d%%\nUpload %s\n\nlong-press to exit",
-                session, l.ots, l.viewers, h.batteryTempC, h.batteryPct, uploadLine(short = true),
+            bagSession.text = if (elapsed != null) "Recording  $elapsed" else "Not recording"
+            bagViewers.text = l.viewers.toString()
+            bagDetail.text = String.format(
+                Locale.US, "%d OTS · %d smiles\n%d%% battery%s\n%s",
+                l.ots, l.positive, h.batteryPct, temp, uploadText(),
             )
         }
+    }
+
+    private fun showMessage(text: String) {
+        message.text = text
+        message.visibility = View.VISIBLE
+    }
+
+    private fun tintDot(v: TextView, colorRes: Int) {
+        v.compoundDrawableTintList = ColorStateList.valueOf(getColor(colorRes))
+    }
+
+    private fun uploadColor(): Int = when (uploader.status.state) {
+        Uploader.State.OK -> if (outbox.rejectedBatches() > 0) R.color.status_warn else R.color.status_ok
+        Uploader.State.IDLE -> R.color.text_secondary
+        Uploader.State.OFF -> R.color.text_muted
+        Uploader.State.OFFLINE, Uploader.State.SERVER_ERROR -> R.color.status_warn
+        Uploader.State.KEY_REJECTED -> R.color.status_bad
     }
 
     // ------------------------------------------------------------- calibration
@@ -489,22 +542,22 @@ class MainActivity : ComponentActivity() {
         uploadExecutor.execute { runCatching { uploader.runOnce() }.onFailure { Log.e(TAG, "Upload failed", it) } }
     }
 
-    private fun uploadLine(short: Boolean = false): String {
+    /** One short line for the upload pill, e.g. "nord-test · Synced 14:05 · 3 waiting". */
+    private fun uploadText(): String {
         val s = uploader.status
         val n = outbox.pendingRecords
-        val waiting = if (n > 0) ", $n waiting" else ""
-        val text = when (s.state) {
-            Uploader.State.OFF -> return "off (no server set)"
-            Uploader.State.IDLE -> "starting$waiting"
-            Uploader.State.OK -> "OK " + (s.lastOkMs?.let { hhmm.format(Date(it)) } ?: "") + waiting
-            Uploader.State.OFFLINE -> "offline, retrying$waiting"
-            Uploader.State.SERVER_ERROR -> "server error (${s.detail}), retrying$waiting"
-            Uploader.State.KEY_REJECTED -> "stopped: ${s.detail}$waiting"
+        val waiting = if (n > 0) " · $n waiting" else ""
+        val refused = outbox.rejectedBatches().let { if (it > 0) " · $it refused" else "" }
+        val state = when (s.state) {
+            Uploader.State.OFF -> return "Upload off"
+            Uploader.State.IDLE -> "Connecting…$waiting"
+            Uploader.State.OK -> "Synced " + (s.lastOkMs?.let { hhmm.format(Date(it)) } ?: "") + waiting + refused
+            Uploader.State.OFFLINE -> "Offline$waiting"
+            Uploader.State.SERVER_ERROR -> "Server error$waiting"
+            Uploader.State.KEY_REJECTED -> (if (s.detail.contains("disabled")) "Bag disabled" else "Key rejected") + waiting
         }
-        if (short) return text
-        val bag = uploadTarget()?.deviceId ?: ""
-        val rejected = outbox.rejectedBatches().let { if (it > 0) " | $it batches refused" else "" }
-        return "$bag: $text$rejected"
+        val bag = uploadTarget()?.deviceId
+        return if (bag != null) "$bag · $state" else state
     }
 
     private val hhmm = SimpleDateFormat("HH:mm", Locale.US)

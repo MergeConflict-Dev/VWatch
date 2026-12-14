@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#000000</color>
+    <color name="surface">#B8121316</color>
+    <color name="surface_strong">#E6121316</color>
+    <color name="outline">#26FFFFFF</color>
+    <color name="text_primary">#F4F4F5</color>
+    <color name="text_secondary">#A1A1AA</color>
+    <color name="text_muted">#71717A</color>
+    <color name="accent">#338CED</color>
+    <color name="start">#16A34A</color>
+    <color name="start_pressed">#15803D</color>
+    <color name="stop">#DC2626</color>
+    <color name="stop_pressed">#B91C1C</color>
+    <color name="status_ok">#22C55E</color>
+    <color name="status_warn">#F59E0B</color>
+    <color name="status_bad">#EF4444</color>
+    <color name="icon_bg_top">#2563EB</color>
+    <color name="icon_bg_bottom">#0B1F4D</color>
+    <color name="icon_pupil">#0B1F4D</color>
+</resources>

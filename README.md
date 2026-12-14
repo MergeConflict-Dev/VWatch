@@ -40,6 +40,8 @@ Without a cable, copy `app-debug.apk` to the phone and open it. Allow installing
 
 ## Using the app
 
+The top card shows live Viewers, OTS, view rate and smiles; below it, upload status (green = synced, amber = offline or waiting, red = key rejected) and battery with temperature (amber from 40 °C, red from 45 °C). The small grey panel is diagnostics for testers.
+
 | Control | What it does |
 | --- | --- |
 | Start / Stop session | Starts a new log folder. Stop writes `summary.txt`. Always stop a session before switching the phone off. |
@@ -47,7 +49,7 @@ Without a cable, copy `app-debug.apk` to the phone and open it. Allow installing
 | Server | Server address and this bag's key, with a connection test. **Turn off** stops uploading. See [Uploading](#uploading-to-the-server). |
 | Calibrate | One adult stands facing the camera at a measured distance (default 2 m) and you tap Calibrate. Do this once per lens. Without it, distances are blank. |
 | Bag mode | Black screen at minimum brightness with the preview off, to save power and heat. Analysis keeps running. **Long-press** to exit. |
-| Share logs | Sends the last session's CSV files via any app (WhatsApp, email, Drive). |
+| Share | Sends the last session's CSV files via any app (WhatsApp, email, Drive). |
 
 Face boxes on the preview: **white** = not facing, **green** = facing, **yellow** = counted viewer. Boxes show only while the phone is upright. Counting works in any orientation, because the app follows gravity.
 
@@ -67,7 +69,7 @@ Run tests 1–3 with team members or paid volunteers only. Never film strangers 
 
 ## Reading the results
 
-Copy session folders off the phone. With a cable, they are in `Android/data/com.vwatch.audience/files/sessions/`. Or use Share logs. Then run:
+Copy session folders off the phone. With a cable, they are in `Android/data/com.vwatch.audience/files/sessions/`. Or tap Share. Then run:
 
 ```
 python tools/analyze_sessions.py path/to/sessions
@@ -98,7 +100,7 @@ It prints, for each session:
 
 The status line shows `Upload bag-01: OK 14:05, 12 waiting`. Records wait in a queue on the phone until the server confirms them, so nothing is lost while the bag is offline; they go out when the network comes back. A batch the server refuses as malformed is set aside (shown as "batches refused") so it cannot block the rest. A wrong or disabled key stops uploading until the key is changed; the data waits.
 
-Sessions recorded while no server was set stay on the phone only (CSV and Share logs still work as before).
+Sessions recorded while no server was set stay on the phone only (CSV files and Share still work as before).
 
 ## Tuning
 

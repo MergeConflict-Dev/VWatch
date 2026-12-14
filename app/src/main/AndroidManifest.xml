@@ -13,8 +13,10 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="${cleartext}"
-        android:label="VWatch Phase 0"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="VWatch"
+        android:theme="@style/Theme.VWatch">
 
         <activity
             android:name=".MainActivity"

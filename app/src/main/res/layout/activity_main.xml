@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000"
+    android:background="@color/bg"
     android:fitsSystemWindows="true">
 
     <androidx.camera.view.PreviewView
@@ -15,77 +15,162 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <TextView
-        android:id="@+id/stats"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top"
-        android:background="#99000000"
-        android:fontFamily="monospace"
-        android:padding="8dp"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp" />
-
+    <!-- Top: session state, live counts, upload and phone health -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:background="#99000000"
+        android:layout_gravity="top"
+        android:background="@drawable/scrim_top"
         android:orientation="vertical"
-        android:padding="4dp">
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="24dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnSession"
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Start session" />
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.02"
+                android:text="VWatch"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp" />
 
-            <Button
-                android:id="@+id/btnLens"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Lens" />
-
-            <Button
-                android:id="@+id/btnServer"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Server" />
+            <TextView
+                android:id="@+id/recPill"
+                style="@style/Pill"
+                android:drawableStart="@drawable/dot"
+                android:drawablePadding="6dp"
+                android:gravity="center_vertical"
+                android:text="Ready" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:paddingTop="14dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout style="@style/Metric">
+                <TextView android:id="@+id/valViewers" style="@style/MetricValue" />
+                <TextView style="@style/MetricLabel" android:text="Viewers" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Metric">
+                <TextView android:id="@+id/valOts" style="@style/MetricValue" />
+                <TextView style="@style/MetricLabel" android:text="OTS" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Metric">
+                <TextView android:id="@+id/valRate" style="@style/MetricValue" android:text="–" />
+                <TextView style="@style/MetricLabel" android:text="View rate" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Metric">
+                <TextView android:id="@+id/valSmiles" style="@style/MetricValue" />
+                <TextView style="@style/MetricLabel" android:text="Smiles" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnCalibrate"
+            <TextView
+                android:id="@+id/uploadPill"
+                style="@style/Pill"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Calibrate" />
+                android:drawableStart="@drawable/dot"
+                android:drawablePadding="6dp"
+                android:gravity="center_vertical"
+                android:text="Upload off" />
 
-            <Button
-                android:id="@+id/btnBag"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Bag mode" />
+            <TextView
+                android:id="@+id/phonePill"
+                style="@style/Pill"
+                android:layout_marginStart="8dp"
+                android:text="–" />
+        </LinearLayout>
 
-            <Button
-                android:id="@+id/btnShare"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Share logs" />
+        <TextView
+            android:id="@+id/diag"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_diag"
+            android:fontFamily="monospace"
+            android:lineSpacingExtra="2dp"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Shown instead of the camera when something stops it (no permission, camera error) -->
+    <TextView
+        android:id="@+id/message"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_margin="32dp"
+        android:gravity="center"
+        android:textColor="@color/text_primary"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
+    <!-- Bottom: session control and tools -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/scrim_bottom"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="32dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/btnSession"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="@drawable/btn_start"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="Start session"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/btnLens" style="@style/Action" android:drawableTop="@drawable/ic_lens" android:text="Lens" />
+            <TextView android:id="@+id/btnCalibrate" style="@style/Action" android:drawableTop="@drawable/ic_calibrate" android:text="Calibrate" />
+            <TextView android:id="@+id/btnBag" style="@style/Action" android:drawableTop="@drawable/ic_bag" android:text="Bag mode" />
+            <TextView android:id="@+id/btnServer" style="@style/Action" android:drawableTop="@drawable/ic_server" android:text="Server" />
+            <TextView android:id="@+id/btnShare" style="@style/Action" android:drawableTop="@drawable/ic_share" android:text="Share" />
         </LinearLayout>
     </LinearLayout>
 
@@ -95,19 +180,65 @@
         android:id="@+id/bagOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#000000"
+        android:background="@color/bg"
         android:clickable="true"
         android:focusable="true"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/bagText"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:fontFamily="monospace"
-            android:gravity="center"
-            android:textColor="#555555"
-            android:textSize="14sp" />
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/bagSession"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFeatureSettings="tnum"
+                android:textColor="@color/text_muted"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/bagViewers"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:fontFamily="sans-serif-light"
+                android:fontFeatureSettings="tnum"
+                android:includeFontPadding="false"
+                android:text="0"
+                android:textColor="#8A8A93"
+                android:textSize="72sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.1"
+                android:text="VIEWERS"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/bagDetail"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:lineSpacingExtra="4dp"
+                android:textColor="@color/text_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="32dp"
+            android:text="Long-press to exit bag mode"
+            android:textColor="#3F3F46"
+            android:textSize="12sp" />
     </FrameLayout>
 </FrameLayout>
