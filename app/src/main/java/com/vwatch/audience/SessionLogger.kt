@@ -1,0 +1,137 @@
+package com.vwatch.audience
+
+import java.io.BufferedWriter
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Writes one session's anonymous logs as CSV:
+ *  - tracks.csv  one row per person-track (numbers only)
+ *  - health.csv  battery, heat, fps and counts every [Config.HEALTH_LOG_INTERVAL_MS]
+ *  - summary.txt totals written when the session stops
+ * Every row is flushed immediately so a crash or a dead battery loses at most one row.
+ */
+class SessionLogger(val dir: File, private val sessionId: String) {
+
+    private val tracks: BufferedWriter
+    private val health: BufferedWriter
+    private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US)
+
+    init {
+        dir.mkdirs()
+        tracks = File(dir, "tracks.csv").bufferedWriter()
+        health = File(dir, "health.csv").bufferedWriter()
+        tracks.write(
+            "session_id,track_id,start_time,start_ms,end_ms,duration_ms,frames,facing_frames,facing_ms," +
+                "is_viewer,positive_reaction,max_face_px,min_distance_m,max_distance_m,mean_abs_yaw,min_abs_yaw," +
+                "max_smile_facing,mean_sharpness,max_sharpness,lens\n"
+        )
+        health.write(
+            "session_id,time,time_ms,battery_pct,charging,battery_temp_c,thermal_status,thermal_headroom," +
+                "analysis_fps,avg_inference_ms,mean_luma,faces_now,ots_total,viewers_total,positive_total," +
+                "lens,zoom_ratio,bag_mode\n"
+        )
+        tracks.flush()
+        health.flush()
+    }
+
+    @Synchronized
+    fun logTrack(t: AudienceTracker.TrackSummary, lens: String) {
+        tracks.write(
+            listOf(
+                sessionId, t.trackId, iso.format(Date(t.startMs)), t.startMs, t.endMs, t.durationMs,
+                t.frames, t.facingFrames, t.facingMs, t.isViewer, t.positiveReaction,
+                fmt(t.maxFacePx), t.minDistanceM?.let { fmt(it) } ?: "", t.maxDistanceM?.let { fmt(it) } ?: "",
+                fmt(t.meanAbsYaw), fmt(t.minAbsYaw),
+                fmt(t.maxSmileWhileFacing), fmt(t.meanSharpness), fmt(t.maxSharpness), lens,
+            ).joinToString(",") + "\n"
+        )
+        tracks.flush()
+    }
+
+    @Synchronized
+    fun logHealth(
+        h: DeviceHealth.Snapshot, fps: Double, avgInferenceMs: Double, meanLuma: Double,
+        facesNow: Int, ots: Int, viewers: Int, positive: Int, lens: String, zoom: Float, bagMode: Boolean,
+    ) {
+        health.write(
+            listOf(
+                sessionId, iso.format(Date(h.timeMs)), h.timeMs, h.batteryPct, h.charging, fmt(h.batteryTempC),
+                DeviceHealth.thermalName(h.thermalStatus), h.thermalHeadroom?.let { fmt(it) } ?: "",
+                fmt(fps), fmt(avgInferenceMs), fmt(meanLuma), facesNow, ots, viewers, positive,
+                lens, fmt(zoom), bagMode,
+            ).joinToString(",") + "\n"
+        )
+        health.flush()
+    }
+
+    @Synchronized
+    fun finish(summary: String) {
+        File(dir, "summary.txt").writeText(summary)
+        tracks.close()
+        health.close()
+    }
+
+    private fun fmt(v: Float) = String.format(Locale.US, "%.3f", v)
+    private fun fmt(v: Double) = String.format(Locale.US, "%.3f", v)
+}
+
+/** Running totals for summary.txt. Use from the analysis thread only. */
+class SessionStats(private val startMs: Long, private val startHealth: DeviceHealth.Snapshot) {
+    private var frames = 0L
+    private var inferenceSumMs = 0L
+    private var lumaSum = 0.0
+    private var maxTempC = startHealth.batteryTempC
+    private var worstThermal = startHealth.thermalStatus
+    private var peakHeadroom: Float? = startHealth.thermalHeadroom
+
+    fun onFrame(f: FrameResult) {
+        frames++
+        inferenceSumMs += f.inferenceMs
+        lumaSum += f.meanLuma
+    }
+
+    fun onHealth(h: DeviceHealth.Snapshot) {
+        if (!h.batteryTempC.isNaN() && (maxTempC.isNaN() || h.batteryTempC > maxTempC)) maxTempC = h.batteryTempC
+        if (h.thermalStatus > worstThermal) worstThermal = h.thermalStatus
+        val hr = h.thermalHeadroom
+        if (hr != null && (peakHeadroom == null || hr > peakHeadroom!!)) peakHeadroom = hr
+    }
+
+    fun summary(endMs: Long, endHealth: DeviceHealth.Snapshot, t: AudienceTracker, sessionId: String): String {
+        onHealth(endHealth)
+        val hours = (endMs - startMs) / 3_600_000.0
+        val seconds = (endMs - startMs) / 1000.0
+        val drop = startHealth.batteryPct - endHealth.batteryPct
+        val viewRate = if (t.otsTotal > 0) 100.0 * t.viewersTotal / t.otsTotal else 0.0
+        fun f(v: Double) = String.format(Locale.US, "%.2f", v)
+        return buildString {
+            appendLine("session_id=$sessionId")
+            appendLine("start=${Date(startMs)}")
+            appendLine("end=${Date(endMs)}")
+            appendLine("duration_min=${f(seconds / 60)}")
+            appendLine()
+            appendLine("ots_total=${t.otsTotal}")
+            appendLine("viewers_total=${t.viewersTotal}")
+            appendLine("view_rate_pct=${f(viewRate)}")
+            appendLine("positive_reactions=${t.positiveTotal}")
+            appendLine("flicker_tracks_ignored=${t.flickerTotal}")
+            appendLine("untracked_detections=${t.untrackedDetections}")
+            appendLine()
+            appendLine("frames_analysed=$frames")
+            appendLine("avg_fps=${f(if (seconds > 0) frames / seconds else 0.0)}")
+            appendLine("avg_inference_ms=${f(if (frames > 0) inferenceSumMs.toDouble() / frames else 0.0)}")
+            appendLine("avg_luma=${f(if (frames > 0) lumaSum / frames else 0.0)}")
+            appendLine()
+            appendLine("battery_start_pct=${startHealth.batteryPct}")
+            appendLine("battery_end_pct=${endHealth.batteryPct}")
+            appendLine("charging_at_end=${endHealth.charging}")
+            appendLine("battery_drop_pct_per_hour=${f(if (hours > 0) drop / hours else 0.0)}")
+            appendLine("max_battery_temp_c=$maxTempC")
+            appendLine("worst_thermal_status=${DeviceHealth.thermalName(worstThermal)}")
+            appendLine("peak_thermal_headroom=${peakHeadroom ?: "n/a"}")
+        }
+    }
+}
