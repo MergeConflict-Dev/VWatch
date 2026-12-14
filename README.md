@@ -16,6 +16,8 @@ There is no gender, age or emotion model yet; those come in Phase 2.
 
 The plan, R&D notes and the progress tracker are in the shared [VWatch plan doc](https://claude.ai/artifact/X46zRzvNf6uNsi7rGUxwE5).
 
+The backend that receives bag uploads and serves the live dashboard is in [backend/](backend/README.md).
+
 ## Privacy by design
 
 - Frames are processed in memory and released immediately. No photo, video or face crop is ever saved.

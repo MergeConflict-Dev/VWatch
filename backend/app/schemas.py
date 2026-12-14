@@ -1,0 +1,132 @@
+"""Request and response bodies. Field names match the Android app's CSV columns."""
+import time
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+# Reject timestamps that are clearly wrong (phone clock unset, unit mistakes).
+EARLIEST_MS = 1_704_067_200_000  # 2024-01-01T00:00:00Z
+FUTURE_SLACK_MS = 24 * 3600 * 1000
+
+DEVICE_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{1,62}$"
+
+
+def _check_time(ms: int) -> int:
+    now = int(time.time() * 1000)
+    if not EARLIEST_MS <= ms <= now + FUTURE_SLACK_MS:
+        raise ValueError("timestamp out of range: expected epoch milliseconds, not in the future")
+    return ms
+
+
+class TrackIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    track_id: int = Field(ge=0)
+    start_ms: int
+    end_ms: int
+    facing_ms: int = Field(ge=0)
+    is_viewer: bool
+    positive_reaction: bool = False
+    min_distance_m: float | None = Field(default=None, ge=0, le=100)
+    max_distance_m: float | None = Field(default=None, ge=0, le=100)
+    mean_abs_yaw: float | None = Field(default=None, ge=0, le=180)
+    mean_sharpness: float | None = Field(default=None, ge=0)
+    lens: str | None = Field(default=None, max_length=16)
+
+    _times = field_validator("start_ms", "end_ms")(_check_time)
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.end_ms < self.start_ms:
+            raise ValueError("end_ms is before start_ms")
+        if self.facing_ms > self.end_ms - self.start_ms + 1000:
+            raise ValueError("facing_ms is longer than the track")
+        return self
+
+
+class HealthIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    time_ms: int
+    battery_pct: int | None = Field(default=None, ge=0, le=100)
+    charging: bool | None = None
+    battery_temp_c: float | None = Field(default=None, ge=-40, le=120)
+    thermal_status: str | None = Field(default=None, max_length=16)
+    thermal_headroom: float | None = Field(default=None, ge=0, le=10)
+    fps: float | None = Field(default=None, ge=0, le=240)
+    mean_luma: float | None = Field(default=None, ge=0, le=255)
+
+    _time = field_validator("time_ms")(_check_time)
+
+
+class IngestIn(BaseModel):
+    tracks: list[TrackIn] = Field(default_factory=list, max_length=5000)
+    health: list[HealthIn] = Field(default_factory=list, max_length=2000)
+
+
+class IngestOut(BaseModel):
+    accepted_tracks: int
+    duplicate_tracks: int
+    accepted_health: int
+
+
+class DeviceCreate(BaseModel):
+    device_id: str = Field(pattern=DEVICE_ID_PATTERN)
+    name: str = Field(min_length=1, max_length=128)
+
+
+class DeviceUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    active: bool | None = None
+
+
+class DeviceKeyOut(BaseModel):
+    device_id: str
+    name: str
+    #: Shown once. Put it in the bag's app settings; the server stores only a hash.
+    api_key: str
+
+
+class DeviceOut(BaseModel):
+    device_id: str
+    name: str
+    active: bool
+    created_ms: int
+    last_seen_ms: int | None
+
+
+class SummaryOut(BaseModel):
+    from_ms: int
+    to_ms: int
+    ots: int
+    viewers: int
+    view_rate: float | None
+    positive_reactions: int
+    avg_attention_s: float | None
+    bags_reporting: int
+
+
+class BucketOut(BaseModel):
+    start_ms: int
+    ots: int
+    viewers: int
+    positive_reactions: int
+
+
+class TimeseriesOut(BaseModel):
+    from_ms: int
+    to_ms: int
+    bucket: str
+    buckets: list[BucketOut]
+
+
+class BagStatusOut(BaseModel):
+    device_id: str
+    name: str
+    active: bool
+    online: bool
+    last_seen_ms: int | None
+    battery_pct: int | None
+    charging: bool | None
+    temp_c: float | None
+    thermal: str | None
+    fps: float | None
+    ots: int
+    viewers: int

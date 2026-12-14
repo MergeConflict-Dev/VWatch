@@ -1,0 +1,151 @@
+# VWatch backend and dashboard
+
+A small web service that:
+
+- receives anonymous audience counts from the ad bags,
+- stores them in Postgres,
+- serves a live dashboard for the team, and later for clients.
+
+It stores no images and no face data: only times, durations, counts, estimated distances and device health.
+
+| Piece | What it is |
+| --- | --- |
+| API | FastAPI, in `app/` |
+| Database | Postgres in production, SQLite for local development |
+| Dashboard | One HTML page at `/`, refreshed every 30 s, no external libraries |
+| Simulator | `scripts/simulate_bags.py`, fake bags for demos before real bags exist |
+
+## Access model
+
+| Credential | Who has it | What it allows |
+| --- | --- | --- |
+| `ADMIN_TOKEN` | Founders only | Register bags, rotate keys, disable bags; can also read stats |
+| `READ_TOKEN` | Partner, later clients | Dashboard and stats only |
+| Device API key | One per bag, stored in the bag's app | Upload data for that bag only |
+
+Device keys look like `bag-001.<secret>`. The server keeps only a SHA-256 hash, so a lost key can't be recovered. Issue a new one with `rotate-key`; the old key stops working immediately.
+
+## Run locally (no Docker)
+
+```
+cd backend
+python -m venv .venv
+.venv/Scripts/activate            # Windows;  source .venv/bin/activate on Mac/Linux
+pip install -r requirements-dev.txt
+
+# Each token: at least 16 characters, and the two must differ.
+set ADMIN_TOKEN=...               # export ADMIN_TOKEN=... on Mac/Linux
+set READ_TOKEN=...
+uvicorn app.main:create_app --factory --reload
+```
+
+Then:
+
+1. Open http://localhost:8000 and enter the read token.
+2. Fill it with fake data: `python scripts/simulate_bags.py --admin-token <ADMIN_TOKEN> --bags 3 --backfill-hours 36 --live`
+3. The API reference is at http://localhost:8000/docs.
+
+Without `DATABASE_URL` the data goes to `vwatch.db` (SQLite) in the current folder.
+
+## Run with Docker (production layout)
+
+```
+cd backend
+cp .env.example .env              # then replace every value in .env
+docker compose up -d --build
+docker compose exec api python -m app.manage create-device bag-001 "Bag 1"
+```
+
+This runs Postgres (data kept in the `pgdata` volume) and the API on port 8000.
+
+Any small Linux VPS with Docker works. Two requirements before real bags upload:
+
+- Put HTTPS in front of it, for example Caddy or a cloud load balancer. Tokens and keys travel in headers.
+- Back up the `pgdata` volume, for example a nightly `pg_dump`.
+
+## Manage bags
+
+```
+python -m app.manage create-device bag-001 "Bag 1, Koramangala team"   # prints the key once
+python -m app.manage rotate-key bag-001
+python -m app.manage list-devices
+```
+
+The same actions are available over HTTP under `/v1/admin/devices` with the admin token. To disable a bag:
+
+```
+PATCH /v1/admin/devices/bag-001   {"active": false}
+```
+
+## Upload contract (for the Android app)
+
+```
+POST /v1/ingest
+Authorization: Bearer bag-001.<secret>
+Content-Type: application/json
+
+{
+  "tracks": [
+    {"session_id": "20261214_101500", "track_id": 42,
+     "start_ms": 1797150000000, "end_ms": 1797150003200, "facing_ms": 1800,
+     "is_viewer": true, "positive_reaction": false,
+     "min_distance_m": 1.4, "max_distance_m": 4.2, "mean_abs_yaw": 11.5,
+     "mean_sharpness": 182.0, "lens": "wide"}
+  ],
+  "health": [
+    {"session_id": "20261214_101500", "time_ms": 1797150010000, "battery_pct": 81, "charging": false,
+     "battery_temp_c": 37.2, "thermal_status": "light", "thermal_headroom": 0.62,
+     "fps": 14.6, "mean_luma": 118.0}
+  ]
+}
+```
+
+- **Fields** match the columns of the app's `tracks.csv` and `health.csv`. Times are epoch milliseconds.
+- **Retries are safe.** A track is identified by bag + `session_id` + `track_id`, and a health sample by bag + `time_ms`. Re-sent rows are skipped, so the app should keep a batch until it gets a 200.
+- **Response:** `{"accepted_tracks", "duplicate_tracks", "accepted_health"}`.
+- **Limits:** up to 5,000 tracks and 2,000 health samples per request.
+- **Errors:** 401 means a bad key, 403 a disabled bag, and 422 invalid data (for example, a phone clock that was never set).
+
+## Stats API (what the dashboard uses)
+
+All three need the read or admin token. Times are epoch milliseconds.
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /v1/stats/summary?from_ms&to_ms[&device_id]` | OTS, viewers, view rate, positive reactions, average attention, bags reporting |
+| `GET /v1/stats/timeseries?from_ms&to_ms&bucket=15m\|1h\|1d&tz_offset_min=330[&device_id]` | Counts per bucket, aligned to local time (IST by default), empty buckets included |
+| `GET /v1/stats/bags?from_ms&to_ms` | Each bag's online status, battery, temperature, heat state, frame rate and counts |
+
+A track is counted in the period in which it started.
+
+## Share the dashboard
+
+Send your partner the URL and the read token. You can also send a link that opens directly:
+
+```
+https://your-server/#token=<READ_TOKEN>
+```
+
+The part after `#` never reaches the server, but anyone holding the link can open the dashboard, so share it privately. To revoke access, change `READ_TOKEN` and restart the service.
+
+## Tests
+
+```
+pytest                                                             # SQLite
+TEST_DATABASE_URL=postgresql+psycopg://user:pass@host:5432/db pytest  # Postgres (drops its tables)
+```
+
+The suite covers:
+
+- Authentication for each credential
+- Safe retries and rejection of invalid data
+- Large batches
+- Bag status
+- Summary maths
+- Local-time hourly and daily buckets
+
+## Not done yet
+
+- **Android upload:** the app still writes CSV only.
+- **Schema migrations:** tables are created on start. Add Alembic before the first schema change that has real data behind it.
+- **Client-specific dashboards and per-client tokens:** for later, when there are clients.

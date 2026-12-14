@@ -5,3 +5,11 @@ local.properties
 *.iml
 .kotlin/
 captures/
+
+# backend
+backend/.venv/
+backend/.env
+backend/*.db
+backend/.e2e-wheels/
+__pycache__/
+.pytest_cache/

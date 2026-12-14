@@ -1,0 +1,31 @@
+# Runs the API and Postgres. Copy .env.example to .env and fill it in first.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: vwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: vwatch
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vwatch -d vwatch"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://vwatch:${POSTGRES_PASSWORD}@db:5432/vwatch
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+      READ_TOKEN: ${READ_TOKEN:?set READ_TOKEN in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

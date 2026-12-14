@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VWatch audience dashboard</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page:           #f9f9f9;
+  --surface-1:      #ffffff;
+  --text-primary:   #191919;
+  --text-secondary: #666666;
+  --grid:           #e7e7e7;
+  --axis:           #c2c2c2;
+  --border:         rgba(11,11,11,0.10);
+  --wash:           rgba(11,11,11,0.04);
+  --series-1:       #257de0;   /* viewers */
+  --series-2:       #f47230;   /* opportunities to see */
+  --good:           #0aac23;
+  --warning:        #fbb315;
+  --critical:       #dc3c3d;
+  --focus:          #257de0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page:           #0b0b0b;
+    --surface-1:      #191919;
+    --text-primary:   #efefef;
+    --text-secondary: #9c9c9c;
+    --grid:           #303030;
+    --axis:           #474747;
+    --border:         rgba(255,255,255,0.10);
+    --wash:           rgba(255,255,255,0.05);
+    --series-1:       #338ced;
+    --series-2:       #e76624;
+    --focus:          #338ced;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+  --series-1: #338ced; --series-2: #e76624; --focus: #338ced;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.viz-root {
+  background: var(--page);
+  color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 48px; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+.muted { color: var(--text-secondary); }
+.small { font-size: 12px; }
+button, select, input {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+}
+button { cursor: pointer; }
+button:hover { background: var(--wash); }
+button:focus-visible, select:focus-visible, input:focus-visible, svg:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+.link { border: 0; background: none; padding: 0; color: var(--text-secondary); text-decoration: underline; }
+
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0 16px; }
+.presets { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+.presets button { border: 0; border-radius: 0; border-right: 1px solid var(--border); }
+.presets button:last-child { border-right: 0; }
+.presets button[aria-pressed="true"] { font-weight: 600; background: var(--wash); }
+.filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
+.grid { display: grid; gap: 12px; }
+.kpis { grid-template-columns: 1.4fr repeat(4, 1fr); margin-bottom: 12px; }
+@media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } .kpis .hero { grid-column: 1 / -1; } }
+.tile .label { color: var(--text-secondary); font-size: 13px; }
+.tile .value { font-size: 28px; font-weight: 600; margin-top: 4px; }
+.tile.hero .value { font-size: 52px; line-height: 1.1; }
+.tile .note { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
+
+.chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.chart-head h2, .bags h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.legend { display: flex; gap: 16px; color: var(--text-secondary); font-size: 13px; align-items: center; }
+.legend .key { display: inline-block; width: 16px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }
+.chart-wrap { position: relative; margin-top: 12px; }
+.chart-wrap svg { display: block; width: 100%; overflow: visible; }
+.chart-wrap text { fill: var(--text-secondary); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.chart-wrap text.end-label { fill: var(--text-primary); font-size: 12px; font-variant-numeric: normal; }
+.loading { opacity: 0.55; transition: opacity 120ms; }
+.tooltip {
+  position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); font-size: 12px; min-width: 140px;
+  display: none; z-index: 2;
+}
+.tooltip .when { color: var(--text-secondary); margin-bottom: 4px; }
+.tooltip .row { display: flex; align-items: center; gap: 8px; }
+.tooltip .row strong { font-size: 14px; min-width: 44px; }
+.tooltip .key { width: 12px; height: 2px; border-radius: 1px; display: inline-block; }
+.empty { padding: 48px 0; text-align: center; color: var(--text-secondary); }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 8px 8px; border-bottom: 1px solid var(--grid); }
+td { padding: 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+td.num, th.num { text-align: right; }
+tr:last-child td { border-bottom: 0; }
+.status { display: inline-flex; align-items: center; gap: 6px; }
+.status svg { flex: none; }
+.bags { margin-top: 12px; }
+.table-scroll { overflow-x: auto; margin-top: 8px; }
+
+.gate { max-width: 420px; margin: 12vh auto; }
+.gate form { display: flex; gap: 8px; margin-top: 12px; }
+.gate input { flex: 1; }
+.error { color: var(--critical); margin-top: 8px; min-height: 1.4em; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body class="viz-root">
+
+<section id="gate" class="card gate hidden">
+  <h1>VWatch</h1>
+  <p class="muted">Enter the dashboard access token you were given.</p>
+  <form id="gate-form">
+    <input id="gate-token" type="password" autocomplete="off" aria-label="Access token" required>
+    <button type="submit">Open</button>
+  </form>
+  <div id="gate-error" class="error" role="alert"></div>
+</section>
+
+<main id="app" class="hidden">
+  <header>
+    <div>
+      <h1>VWatch audience</h1>
+      <div class="muted small">Anonymous counts from the ad bags. No images are recorded.</div>
+    </div>
+    <div class="muted small"><span id="updated">Loading</span> · <button class="link" id="signout" type="button">Sign out</button></div>
+  </header>
+
+  <div class="filters" role="group" aria-label="Filters">
+    <div class="presets" role="group" aria-label="Date range">
+      <button type="button" data-preset="today">Today</button>
+      <button type="button" data-preset="yesterday">Yesterday</button>
+      <button type="button" data-preset="7d">Last 7 days</button>
+      <button type="button" data-preset="30d">Last 30 days</button>
+    </div>
+    <label>From <input type="date" id="from-date"></label>
+    <label>To <input type="date" id="to-date"></label>
+    <label>Bag <select id="bag"><option value="">All bags</option></select></label>
+    <label>Detail <select id="bucket">
+      <option value="auto">Auto</option><option value="15m">15 minutes</option>
+      <option value="1h">Hourly</option><option value="1d">Daily</option>
+    </select></label>
+  </div>
+
+  <div id="content">
+    <div class="grid kpis">
+      <div class="card tile hero"><div class="label">Viewers</div><div class="value" id="k-viewers">–</div>
+        <div class="note">Faced the screen for 1 second or more</div></div>
+      <div class="card tile"><div class="label">Opportunities to see</div><div class="value" id="k-ots">–</div>
+        <div class="note">Faces detected near the bag</div></div>
+      <div class="card tile"><div class="label">View rate</div><div class="value" id="k-rate">–</div>
+        <div class="note">Viewers ÷ opportunities</div></div>
+      <div class="card tile"><div class="label">Average attention</div><div class="value" id="k-attn">–</div>
+        <div class="note">Facing time per viewer</div></div>
+      <div class="card tile"><div class="label">Positive reactions</div><div class="value" id="k-pos">–</div>
+        <div class="note">Viewers who smiled</div></div>
+    </div>
+
+    <figure class="card" style="margin:0">
+      <div class="chart-head">
+        <div>
+          <h2 id="chart-title">Viewers and opportunities to see</h2>
+          <div class="legend" aria-hidden="true">
+            <span><span class="key" style="background:var(--series-1)"></span>Viewers</span>
+            <span><span class="key" style="background:var(--series-2)"></span>Opportunities to see</span>
+          </div>
+        </div>
+        <button type="button" id="toggle-table" aria-pressed="false">Show table</button>
+      </div>
+      <div class="chart-wrap" id="chart-wrap">
+        <svg id="chart" role="img" tabindex="0" aria-describedby="chart-help"></svg>
+        <div class="tooltip" id="tooltip" role="status"></div>
+        <div class="empty hidden" id="chart-empty">No uploads in this period.</div>
+      </div>
+      <div id="chart-help" class="muted small">Hover or use the arrow keys for exact values.</div>
+      <div class="table-scroll hidden" id="chart-table-wrap">
+        <table id="chart-table">
+          <thead><tr><th>Time</th><th class="num">Opportunities to see</th><th class="num">Viewers</th><th class="num">Positive reactions</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </figure>
+
+    <section class="card bags">
+      <h2>Bags</h2>
+      <div class="muted small">Status now; counts for the selected period.</div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Bag</th><th>Status</th><th>Last upload</th><th class="num">Battery</th>
+            <th class="num">Temperature</th><th>Heat</th><th class="num">Frame rate</th>
+            <th class="num">Opportunities</th><th class="num">Viewers</th></tr></thead>
+          <tbody id="bags-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+const TOKEN_KEY = "vwatch.readToken";
+const REFRESH_MS = 30_000;
+const DAY = 86_400_000;
+const BUCKET_MS = { "15m": 900_000, "1h": 3_600_000, "1d": DAY };
+const nf = new Intl.NumberFormat("en-IN");
+const nfCompact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
+const $ = (id) => document.getElementById(id);
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const state = { preset: "today", from: null, to: null, bag: "", bucket: "auto", showTable: false, data: null, hover: null };
+let refreshTimer = null;
+
+// ------------------------------------------------------------------ helpers
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else node.setAttribute(k, v);
+  }
+  for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+function svg(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+function dateInputValue(t) {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function parseDateInput(v) { const [y, m, d] = v.split("-").map(Number); return new Date(y, m - 1, d).getTime(); }
+function fmtCount(n) { return n == null ? "–" : nf.format(n); }
+function fmtTick(n) { return n < 10_000 ? nf.format(n) : nfCompact.format(n); }
+function fmtBucket(t, bucket, long = false) {
+  const d = new Date(t);
+  if (bucket === "1d") return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(long ? { weekday: "short", year: "numeric" } : {}) });
+  const time = d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return long ? `${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}, ${time}` : time;
+}
+function fmtAgo(t) {
+  if (!t) return "Never";
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
+// ------------------------------------------------------------------- range
+function computeRange() {
+  const now = Date.now();
+  const today = startOfDay(now);
+  switch (state.preset) {
+    case "today": return [today, now];
+    case "yesterday": return [today - DAY, today];
+    case "7d": return [today - 6 * DAY, now];
+    case "30d": return [today - 29 * DAY, now];
+    default: return [state.from, Math.min(state.to, now)];
+  }
+}
+function chooseBucket(from, to) {
+  if (state.bucket !== "auto") return state.bucket;
+  return to - from <= 2 * DAY ? "1h" : "1d";
+}
+
+// --------------------------------------------------------------------- api
+async function api(path, params) {
+  const url = new URL(path, location.origin);
+  for (const [k, v] of Object.entries(params)) if (v !== "" && v != null) url.searchParams.set(k, v);
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY)}` } });
+  if (r.status === 401) { const e = new Error("unauthorized"); e.unauthorized = true; throw e; }
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+async function load() {
+  const [from, to] = computeRange();
+  if (!(to > from)) return;
+  let bucket = chooseBucket(from, to);
+  if ((to - from) / BUCKET_MS[bucket] > 2000) bucket = "1d";
+  const tz = -new Date().getTimezoneOffset();
+  $("content").classList.add("loading");
+  try {
+    const base = { from_ms: from, to_ms: to };
+    const [summary, series, bags] = await Promise.all([
+      api("/v1/stats/summary", { ...base, device_id: state.bag }),
+      api("/v1/stats/timeseries", { ...base, bucket, tz_offset_min: tz, device_id: state.bag }),
+      api("/v1/stats/bags", base),
+    ]);
+    state.data = { summary, series, bags, bucket };
+    render();
+    $("updated").textContent = `Updated ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
+  } catch (e) {
+    if (e.unauthorized) { signOut("That token was not accepted."); return; }
+    $("updated").textContent = "Update failed, retrying";
+    console.error(e);
+  } finally {
+    $("content").classList.remove("loading");
+  }
+}
+
+// ------------------------------------------------------------------ render
+function render() {
+  const { summary: s, series, bags, bucket } = state.data;
+  $("k-viewers").textContent = fmtCount(s.viewers);
+  $("k-ots").textContent = fmtCount(s.ots);
+  $("k-rate").textContent = s.view_rate == null ? "–" : `${Math.round(s.view_rate * 100)}%`;
+  $("k-attn").textContent = s.avg_attention_s == null ? "–" : `${s.avg_attention_s.toFixed(1)} s`;
+  $("k-pos").textContent = fmtCount(s.positive_reactions);
+  const per = { "15m": "per 15 minutes", "1h": "per hour", "1d": "per day" }[bucket];
+  $("chart-title").textContent = `Viewers and opportunities to see, ${per}`;
+  renderBagFilter(bags);
+  renderChart(series.buckets, bucket);
+  renderChartTable(series.buckets, bucket);
+  renderBags(bags);
+}
+
+function renderBagFilter(bags) {
+  const sel = $("bag");
+  const known = new Set([...sel.options].map((o) => o.value));
+  for (const b of bags) if (!known.has(b.device_id)) sel.append(el("option", { value: b.device_id }, b.name || b.device_id));
+}
+
+/** Smallest "nice" axis top (4 equal steps of 1, 2, 2.5 or 5 x 10^k) that covers v. */
+function niceMax(v, ticks = 4) {
+  if (v <= ticks) return ticks;
+  const raw = v / ticks;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag * ticks;
+  return 10 * mag * ticks;
+}
+
+function renderChart(buckets, bucket) {
+  const chart = $("chart");
+  chart.replaceChildren();
+  const empty = buckets.every((b) => b.ots === 0);
+  $("chart-empty").classList.toggle("hidden", !empty);
+  chart.classList.toggle("hidden", empty);
+  $("tooltip").style.display = "none";
+  if (empty) return;
+
+  const W = Math.max(320, $("chart-wrap").clientWidth);
+  const H = 300, ml = 52, mr = 132, mt = 12, mb = 30;
+  const pw = W - ml - mr, ph = H - mt - mb;
+  chart.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  chart.setAttribute("height", H);
+  chart.setAttribute("aria-label",
+    `Line chart of viewers and opportunities to see per ${bucket === "1d" ? "day" : bucket === "1h" ? "hour" : "15 minutes"}. ` +
+    `Peak opportunities ${Math.max(...buckets.map((b) => b.ots))}. Use Show table for all values.`);
+
+  const n = buckets.length;
+  const yMax = niceMax(Math.max(...buckets.map((b) => b.ots)));
+  const x = (i) => ml + (n === 1 ? pw / 2 : (i / (n - 1)) * pw);
+  const y = (v) => mt + ph - (v / yMax) * ph;
+
+  // Gridlines and y ticks
+  const ticks = 4;
+  for (let i = 0; i <= ticks; i++) {
+    const v = (yMax / ticks) * i, yy = y(v);
+    chart.append(svg("line", { x1: ml, x2: ml + pw, y1: yy, y2: yy, stroke: i === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    const t = svg("text", { x: ml - 8, y: yy + 4, "text-anchor": "end" });
+    t.textContent = fmtTick(v);
+    chart.append(t);
+  }
+  // X ticks: as many as fit at ~72px apart
+  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / 72))));
+  for (let i = 0; i < n; i += every) {
+    const t = svg("text", { x: x(i), y: H - 8, "text-anchor": "middle" });
+    t.textContent = fmtBucket(buckets[i].start_ms, bucket);
+    chart.append(t);
+  }
+
+  const series = [
+    { key: "ots", name: "Opportunities to see", color: "var(--series-2)" },
+    { key: "viewers", name: "Viewers", color: "var(--series-1)" },
+  ];
+  for (const s of series) {
+    const d = buckets.map((b, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(b[s.key]).toFixed(1)}`).join("");
+    chart.append(svg("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    if (n <= 2) buckets.forEach((b, i) => chart.append(dot(x(i), y(b[s.key]), s.color)));
+  }
+  // End markers and direct labels (skipped when they would collide; the legend still names both)
+  const last = buckets[n - 1];
+  const ends = series.map((s) => ({ ...s, v: last[s.key], yy: y(last[s.key]) }));
+  ends.forEach((e) => chart.append(dot(x(n - 1), e.yy, e.color)));
+  if (Math.abs(ends[0].yy - ends[1].yy) >= 16) {
+    for (const e of ends) {
+      const t = svg("text", { x: x(n - 1) + 10, y: e.yy + 4, class: "end-label" });
+      t.textContent = `${e.name === "Viewers" ? "Viewers" : "Opportunities"} ${fmtCount(e.v)}`;
+      chart.append(t);
+    }
+  }
+
+  // Hover layer: crosshair snaps to the nearest bucket
+  const cross = svg("line", { y1: mt, y2: mt + ph, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden" });
+  const hoverDots = series.map((s) => { const c = dot(0, 0, s.color); c.setAttribute("visibility", "hidden"); return c; });
+  chart.append(cross, ...hoverDots);
+  const hit = svg("rect", { x: ml, y: mt, width: pw, height: ph, fill: "transparent" });
+  chart.append(hit);
+
+  const show = (i) => {
+    state.hover = i;
+    const b = buckets[i], xx = x(i);
+    cross.setAttribute("x1", xx); cross.setAttribute("x2", xx); cross.setAttribute("visibility", "visible");
+    series.forEach((s, k) => {
+      hoverDots[k].setAttribute("cx", xx); hoverDots[k].setAttribute("cy", y(b[s.key])); hoverDots[k].setAttribute("visibility", "visible");
+    });
+    const tip = $("tooltip");
+    tip.replaceChildren(
+      el("div", { class: "when" }, fmtBucket(b.start_ms, bucket, true)),
+      tipRow(b.viewers, "Viewers", "var(--series-1)"),
+      tipRow(b.ots, "Opportunities to see", "var(--series-2)"),
+      el("div", { class: "when", style: "margin:4px 0 0" }, `${fmtCount(b.positive_reactions)} positive reactions`),
+    );
+    tip.style.display = "block";
+    const scale = $("chart-wrap").clientWidth / W;
+    const left = xx * scale + 12;
+    tip.style.left = `${left + tip.offsetWidth > $("chart-wrap").clientWidth ? xx * scale - tip.offsetWidth - 12 : left}px`;
+    tip.style.top = `${mt}px`;
+  };
+  const hide = () => {
+    state.hover = null;
+    cross.setAttribute("visibility", "hidden");
+    hoverDots.forEach((d) => d.setAttribute("visibility", "hidden"));
+    $("tooltip").style.display = "none";
+  };
+  hit.addEventListener("pointermove", (ev) => {
+    const r = chart.getBoundingClientRect();
+    const px = ((ev.clientX - r.left) / r.width) * W;
+    show(n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((px - ml) / pw) * (n - 1)))));
+  });
+  hit.addEventListener("pointerleave", hide);
+  chart.onkeydown = (ev) => {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    ev.preventDefault();
+    const cur = state.hover ?? (ev.key === "ArrowLeft" ? n : -1);
+    show(Math.max(0, Math.min(n - 1, cur + (ev.key === "ArrowLeft" ? -1 : 1))));
+  };
+  chart.onblur = hide;
+}
+
+function dot(cx, cy, color) {
+  return svg("circle", { cx, cy, r: 4, fill: color, stroke: "var(--surface-1)", "stroke-width": 2 });
+}
+function tipRow(value, name, color) {
+  return el("div", { class: "row" },
+    el("strong", {}, fmtCount(value)),
+    el("span", { class: "key", style: `background:${color}` }),
+    el("span", { class: "muted" }, name));
+}
+
+function renderChartTable(buckets, bucket) {
+  const body = $("chart-table").tBodies[0];
+  body.replaceChildren(...buckets.map((b) => el("tr", {},
+    el("td", {}, fmtBucket(b.start_ms, bucket, true)),
+    el("td", { class: "num" }, fmtCount(b.ots)),
+    el("td", { class: "num" }, fmtCount(b.viewers)),
+    el("td", { class: "num" }, fmtCount(b.positive_reactions)))));
+}
+
+const STATUS_ICON = {
+  good: "M3 6.5l2.2 2.2L9.5 4.3",
+  warning: "M6 3v3.6M6 8.6v.2",
+  critical: "M3.8 3.8l4.4 4.4M8.2 3.8l-4.4 4.4",
+  off: "M3.5 6h5",
+};
+function statusBadge(level, label) {
+  const color = { good: "var(--good)", warning: "var(--warning)", critical: "var(--critical)", off: "var(--axis)" }[level];
+  const icon = document.createElementNS(SVG_NS, "svg");
+  icon.setAttribute("width", 14); icon.setAttribute("height", 14); icon.setAttribute("viewBox", "0 0 12 12");
+  icon.setAttribute("aria-hidden", "true");
+  icon.append(svg("circle", { cx: 6, cy: 6, r: 6, fill: color }),
+    svg("path", { d: STATUS_ICON[level], stroke: level === "warning" ? "#0b0b0b" : "#ffffff", "stroke-width": 1.6, fill: "none", "stroke-linecap": "round" }));
+  return el("span", { class: "status" }, icon, label);
+}
+// Android thermal states, in plain words.
+const HEAT_LABEL = { none: "Normal", light: "Warm", moderate: "Hot", severe: "Throttling", critical: "Critical",
+                     emergency: "Emergency", shutdown: "Shutting down" };
+function heatLevel(thermal) {
+  if (["severe", "critical", "emergency", "shutdown"].includes(thermal)) return "critical";
+  if (thermal === "moderate") return "warning";
+  return "good";
+}
+
+function renderBags(bags) {
+  const body = $("bags-body");
+  if (!bags.length) {
+    body.replaceChildren(el("tr", {}, el("td", { colspan: 9, class: "muted" }, "No bags registered yet.")));
+    return;
+  }
+  body.replaceChildren(...bags.map((b) => {
+    const status = !b.active ? statusBadge("off", "Disabled") : b.online ? statusBadge("good", "Online") : statusBadge("off", "Offline");
+    const battery = b.battery_pct == null ? "–" : `${b.battery_pct}%${b.charging ? " ⚡" : ""}`;
+    const batteryCell = b.battery_pct != null && b.battery_pct <= 20 && !b.charging
+      ? statusBadge("warning", battery) : battery;
+    const temp = b.temp_c == null ? "–" : `${b.temp_c.toFixed(1)} °C`;
+    const tempCell = b.temp_c != null && b.temp_c >= 45 ? statusBadge("warning", temp) : temp;
+    const heat = b.thermal ? statusBadge(heatLevel(b.thermal), HEAT_LABEL[b.thermal] || b.thermal) : "–";
+    return el("tr", {},
+      el("td", {}, el("div", {}, b.name || b.device_id), el("div", { class: "muted small" }, b.device_id)),
+      el("td", {}, status),
+      el("td", {}, fmtAgo(b.last_seen_ms)),
+      el("td", { class: "num" }, batteryCell),
+      el("td", { class: "num" }, tempCell),
+      el("td", {}, heat),
+      el("td", { class: "num" }, b.fps == null ? "–" : b.fps.toFixed(1)),
+      el("td", { class: "num" }, fmtCount(b.ots)),
+      el("td", { class: "num" }, fmtCount(b.viewers)));
+  }));
+}
+
+// -------------------------------------------------------------- controls
+function setPreset(p) {
+  state.preset = p;
+  document.querySelectorAll("[data-preset]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.preset === p)));
+  const [from, to] = computeRange();
+  $("from-date").value = dateInputValue(from);
+  $("to-date").value = dateInputValue(to - 1);
+}
+function onCustomDates() {
+  const f = $("from-date").value, t = $("to-date").value;
+  if (!f || !t) return;
+  const from = parseDateInput(f), to = parseDateInput(t) + DAY;
+  if (to <= from) return;
+  state.preset = "custom"; state.from = from; state.to = to;
+  document.querySelectorAll("[data-preset]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  load();
+}
+
+function start() {
+  $("gate").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  setPreset(state.preset);
+  load();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(() => { if (document.visibilityState === "visible") load(); }, REFRESH_MS);
+}
+function signOut(message = "") {
+  localStorage.removeItem(TOKEN_KEY);
+  clearInterval(refreshTimer);
+  $("app").classList.add("hidden");
+  $("gate").classList.remove("hidden");
+  $("gate-error").textContent = message;
+  $("gate-token").value = "";
+  $("gate-token").focus();
+}
+
+document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => { setPreset(b.dataset.preset); load(); }));
+$("from-date").addEventListener("change", onCustomDates);
+$("to-date").addEventListener("change", onCustomDates);
+$("bag").addEventListener("change", (e) => { state.bag = e.target.value; load(); });
+$("bucket").addEventListener("change", (e) => { state.bucket = e.target.value; load(); });
+$("toggle-table").addEventListener("click", (e) => {
+  state.showTable = !state.showTable;
+  e.target.setAttribute("aria-pressed", String(state.showTable));
+  e.target.textContent = state.showTable ? "Hide table" : "Show table";
+  $("chart-table-wrap").classList.toggle("hidden", !state.showTable);
+});
+$("signout").addEventListener("click", () => signOut());
+$("gate-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  localStorage.setItem(TOKEN_KEY, $("gate-token").value.trim());
+  start();
+});
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => state.data && renderChart(state.data.series.buckets, state.data.bucket), 150);
+});
+
+// A shared link may carry the read token as #token=...; the fragment never reaches the server.
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("token");
+if (fromLink) {
+  localStorage.setItem(TOKEN_KEY, fromLink);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+if (localStorage.getItem(TOKEN_KEY)) start(); else signOut();
+</script>
+</body>
+</html>
