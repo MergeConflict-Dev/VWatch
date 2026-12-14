@@ -146,6 +146,5 @@ The suite covers:
 
 ## Not done yet
 
-- **Android upload:** the app still writes CSV only.
 - **Schema migrations:** tables are created on start. Add Alembic before the first schema change that has real data behind it.
 - **Client-specific dashboards and per-client tokens:** for later, when there are clients.

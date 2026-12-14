@@ -10,11 +10,17 @@ android {
         applicationId = "com.vwatch.audience"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1-phase0"
+        versionCode = 2
+        versionName = "0.2-upload"
+        // Release builds talk to the server over HTTPS only.
+        manifestPlaceholders["cleartext"] = "false"
     }
 
     buildTypes {
+        debug {
+            // Debug builds may also use plain http, for a test server on a laptop.
+            manifestPlaceholders["cleartext"] = "true"
+        }
         release {
             isMinifyEnabled = false
         }

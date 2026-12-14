@@ -5,13 +5,14 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <uses-permission android:name="android.permission.CAMERA" />
 
-    <!-- Privacy guarantee for Phase 0: the app cannot send anything over the network.
-         These remove network permissions that libraries would otherwise merge in. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Network is used only to send anonymous counts to the VWatch server set in the app.
+         Nothing is sent until a server address and bag key are entered. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="${cleartext}"
         android:label="VWatch Phase 0"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -25,6 +26,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- ML Kit's usage reporting to Google: removing its only backend means those
+             reports are dropped, so the VWatch server is the only place data goes. -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="merge">
+            <meta-data
+                android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                tools:node="remove" />
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

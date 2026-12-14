@@ -7,16 +7,20 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Writes one session's anonymous logs as CSV:
+ * Writes one session's anonymous logs as CSV, and queues the same records in
+ * [outbox] for upload when a server is set (null = save on the phone only):
  *  - tracks.csv  one row per person-track (numbers only)
  *  - health.csv  battery, heat, fps and counts every [Config.HEALTH_LOG_INTERVAL_MS]
  *  - summary.txt totals written when the session stops
  * Every row is flushed immediately so a crash or a dead battery loses at most one row.
  */
-class SessionLogger(val dir: File, private val sessionId: String) {
+class SessionLogger(val dir: File, private val sessionId: String, private val outbox: Outbox? = null) {
 
     private val tracks: BufferedWriter
     private val health: BufferedWriter
+    /** Records not queued for upload because the phone's clock was wrong. */
+    var skippedBadClock = 0
+        private set
     private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US)
 
     init {
@@ -49,6 +53,10 @@ class SessionLogger(val dir: File, private val sessionId: String) {
             ).joinToString(",") + "\n"
         )
         tracks.flush()
+        if (outbox != null) {
+            val json = UploadFormat.track(sessionId, t, lens, System.currentTimeMillis())
+            if (json != null) outbox.addTrack(json) else skippedBadClock++
+        }
     }
 
     @Synchronized
@@ -65,6 +73,12 @@ class SessionLogger(val dir: File, private val sessionId: String) {
             ).joinToString(",") + "\n"
         )
         health.flush()
+        if (outbox != null) {
+            val json = UploadFormat.health(
+                sessionId, h, DeviceHealth.thermalName(h.thermalStatus), fps, meanLuma, System.currentTimeMillis(),
+            )
+            if (json != null) outbox.addHealth(json) else skippedBadClock++
+        }
     }
 
     @Synchronized

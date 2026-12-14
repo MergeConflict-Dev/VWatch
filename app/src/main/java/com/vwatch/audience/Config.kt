@@ -57,4 +57,10 @@ object Config {
     const val HEALTH_LOG_INTERVAL_MS = 10_000L
 
     const val DEFAULT_CALIBRATION_DISTANCE_M = 2.0f
+
+    /** How often waiting records are sent to the server (also sent when a session stops). */
+    const val UPLOAD_INTERVAL_S = 60L
+
+    /** Most tracks (and health samples) per upload request. The server takes up to 5000 / 2000. */
+    const val UPLOAD_MAX_PER_REQUEST = 500
 }

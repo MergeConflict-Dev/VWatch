@@ -21,9 +21,10 @@ The backend that receives bag uploads and serves the live dashboard is in [backe
 ## Privacy by design
 
 - Frames are processed in memory and released immediately. No photo, video or face crop is ever saved.
-- The app has **no internet permission**. The build removes the network permissions that libraries would otherwise add. It cannot send anything anywhere.
+- The app sends nothing until a server address and bag key are entered under **Server**. It then sends only the same numbers it logs, to that server only.
+- ML Kit's own usage reporting to Google is disconnected in the manifest, so the VWatch server is the only place data goes.
+- Release builds talk to the server over HTTPS only. Debug builds also allow plain http, for a test server on a laptop.
 - Logs hold only numbers: times, durations, head angles, face size in pixels, estimated distance, sharpness, smile score, battery and heat. Nothing in them can identify a person.
-- Logs leave the phone only when a tester taps **Share logs**.
 
 ## Build and install
 
@@ -42,12 +43,15 @@ Without a cable, copy `app-debug.apk` to the phone and open it. Allow installing
 | Control | What it does |
 | --- | --- |
 | Start / Stop session | Starts a new log folder. Stop writes `summary.txt`. Always stop a session before switching the phone off. |
-| Lens | Switches between ultra-wide and main camera. Ultra-wide works only on phones whose back camera supports zoom below 1x; otherwise the screen shows "wide unavailable". |
+| Lens | Switches between the widest rear camera and the main one. The app uses a separate ultra-wide camera if the phone lets apps open it, or zoom below 1x. Some phones (OnePlus) keep the ultra-wide for their own camera app; the screen then shows "wide unavailable, using main". |
+| Server | Server address and this bag's key, with a connection test. **Turn off** stops uploading. See [Uploading](#uploading-to-the-server). |
 | Calibrate | One adult stands facing the camera at a measured distance (default 2 m) and you tap Calibrate. Do this once per lens. Without it, distances are blank. |
 | Bag mode | Black screen at minimum brightness with the preview off, to save power and heat. Analysis keeps running. **Long-press** to exit. |
 | Share logs | Sends the last session's CSV files via any app (WhatsApp, email, Drive). |
 
 Face boxes on the preview: **white** = not facing, **green** = facing, **yellow** = counted viewer. Boxes show only while the phone is upright. Counting works in any orientation, because the app follows gravity.
+
+Each face is labelled with a person number (P1, P2…). ML Kit often gives a face a new ID between frames; the app joins a new ID to the face that was just lost at the same spot and size, so one person keeps one number. "ID fixes" on screen counts these joins.
 
 **The screen must stay on.** Pressing the power button or leaving the app stops the camera. Turn on Android screen pinning (Settings → Security → App pinning) so the app can't be closed by accident in the bag.
 
@@ -86,6 +90,16 @@ It prints, for each session:
 | `health.csv` | 10 seconds | `battery_pct`, `battery_temp_c`, `thermal_status`, `thermal_headroom` (1.0 = throttling), `analysis_fps`, `avg_inference_ms`, `mean_luma` (light level) |
 | `summary.txt` | session | totals, average fps, battery drop per hour, worst thermal state |
 
+## Uploading to the server
+
+1. On the server, register the bag: `python -m app.manage create-device bag-01 "Bag 1"`. It prints the bag key once.
+2. In the app tap **Server**, enter the server address (`https://…`) and the key, then **Save and test**. "Connected as bag-01" means it works.
+3. Sessions recorded from then on are uploaded: finished tracks and a health sample every 10 s, sent every minute and when a session stops.
+
+The status line shows `Upload bag-01: OK 14:05, 12 waiting`. Records wait in a queue on the phone until the server confirms them, so nothing is lost while the bag is offline; they go out when the network comes back. A batch the server refuses as malformed is set aside (shown as "batches refused") so it cannot block the rest. A wrong or disabled key stops uploading until the key is changed; the data waits.
+
+Sessions recorded while no server was set stay on the phone only (CSV and Share logs still work as before).
+
 ## Tuning
 
 All thresholds are in [Config.kt](app/src/main/java/com/vwatch/audience/Config.kt): frame rate (15 fps), facing angles (±20°), view dwell (1 s), track timeout (1.5 s), minimum face size and smile threshold. Change them after Phase 0 based on the data.
@@ -97,14 +111,18 @@ All thresholds are in [Config.kt](app/src/main/java/com/vwatch/audience/Config.k
 | `MainActivity.kt` | Camera setup, lens and orientation handling, sessions, bag mode, calibration, sharing |
 | `FaceAnalyzer.kt` | ML Kit face detection on each frame (on device), sharpness and light level from the luma plane |
 | `AudienceTracker.kt` | Turns detections into OTS, viewers and positive reactions; produces per-track summaries |
-| `SessionLogger.kt` | CSV and summary writing, session totals |
+| `SessionLogger.kt` | CSV and summary writing, session totals; queues records for upload |
+| `UploadFormat.kt` | Builds the JSON the server accepts; drops values it would refuse |
+| `Outbox.kt` | Upload queue on disk: survives restarts and offline periods |
+| `Uploader.kt` | Sends the queue to `POST /v1/ingest`; handles retries, wrong keys and refused batches |
 | `DeviceHealth.kt` | Battery, temperature and Android thermal status |
 | `OverlayView.kt` | Face boxes on the preview |
 | `ImageMath.kt` | Rotation mapping and sharpness maths (unit-tested) |
 
 ## Known limits in Phase 0
 
-- ML Kit gives a new tracking ID when it loses a face, even briefly. This splits one person into two tracks. Phase 0 measures how often it happens; Phase 1 adds re-identification held only in memory.
+- ML Kit gives a new tracking ID when it loses a face, even briefly. The app joins the new ID to a face lost within 1.5 s at a similar place and size. Two different people who swap places that fast can be merged into one; someone who looks away for longer than 1.5 s counts again.
+- Phantom faces on dark or blank scenes are ignored when their box has almost no detail (sharpness below 4). Check real faces' `mean_sharpness` in field logs before raising this.
 - Distance is an estimate from face size. It assumes an adult face and needs calibration per lens and per phone model.
 - "Facing the camera" is a proxy for looking at the ad. The 1-second dwell and ±20° limits are starting values.
 - The smile score comes from ML Kit's built-in classifier. It works only on near-frontal faces.

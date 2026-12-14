@@ -16,6 +16,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -46,6 +47,8 @@ import java.util.Locale
 import kotlin.math.atan
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * Phase 0 field-test app: detects faces on the rear camera, counts opportunities
@@ -65,6 +68,9 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("vwatch", MODE_PRIVATE) }
     private val main = Handler(Looper.getMainLooper())
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val uploadExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private lateinit var outbox: Outbox
+    private lateinit var uploader: Uploader
     private lateinit var health: DeviceHealth
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -141,6 +147,12 @@ class MainActivity : ComponentActivity() {
         btnLens = findViewById(R.id.btnLens)
         health = DeviceHealth(this)
         calibK = loadCalibration()
+        outbox = Outbox(File(filesDir, "outbox"))
+        uploader = Uploader(outbox, ::uploadTarget)
+        uploadExecutor.scheduleWithFixedDelay(
+            { runCatching { uploader.runOnce() }.onFailure { Log.e(TAG, "Upload failed", it) } },
+            5, Config.UPLOAD_INTERVAL_S, TimeUnit.SECONDS,
+        )
 
         btnSession.setOnClickListener { if (sessionActive) stopSession() else startSession() }
         btnLens.setOnClickListener {
@@ -148,6 +160,7 @@ class MainActivity : ComponentActivity() {
             bindUseCases()
         }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener { showCalibrationDialog() }
+        findViewById<Button>(R.id.btnServer).setOnClickListener { showServerDialog() }
         findViewById<Button>(R.id.btnBag).setOnClickListener { setBagMode(true) }
         findViewById<Button>(R.id.btnShare).setOnClickListener { shareLastSession() }
         bagOverlay.setOnLongClickListener { setBagMode(false); true }
@@ -192,6 +205,7 @@ class MainActivity : ComponentActivity() {
         if (sessionActive) stopSession()
         analysisExecutor.execute { analyzer?.close() }
         analysisExecutor.shutdown()
+        uploadExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -366,7 +380,7 @@ class MainActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         analysisExecutor.execute {
             tracker = newTracker()
-            logger = SessionLogger(dir, id)
+            logger = SessionLogger(dir, id, if (uploadTarget() != null) outbox else null)
             stats = SessionStats(now, h)
         }
         sessionActive = true
@@ -390,6 +404,7 @@ class MainActivity : ComponentActivity() {
             logger = null
             stats = null
             main.post { toast("Session saved: ${lg.dir.name}") }
+            uploadNow()
         }
     }
 
@@ -433,17 +448,18 @@ class MainActivity : ComponentActivity() {
             Locale.US,
             "%s\nFaces now %d | facing %d | ID fixes %d\nOTS %d | Viewers %d (%d%%) | Smiles %d\n" +
                 "FPS %.1f | infer %.0f ms | light %.0f\nLens %s | rot %s\n" +
-                "Battery %d%%%s %.1f°C | thermal %s\nDistance calibration: %s",
+                "Battery %d%%%s %.1f°C | thermal %s\nDistance calibration: %s\nUpload %s",
             session, l.facesNow, l.facingNow, l.idFixes, l.ots, l.viewers, viewRate, l.positive,
             l.fps, l.inferMs, l.luma, lens, rot,
             h.batteryPct, if (h.charging) "+" else "", h.batteryTempC, DeviceHealth.thermalName(h.thermalStatus),
             if (calibK != null) "set" else "not set",
+            uploadLine(),
         )
         statsText.text = text
         if (bagMode) {
             bagText.text = String.format(
-                Locale.US, "%s\nOTS %d  Viewers %d\n%.1f°C  %d%%\n\nlong-press to exit",
-                session, l.ots, l.viewers, h.batteryTempC, h.batteryPct,
+                Locale.US, "%s\nOTS %d  Viewers %d\n%.1f°C  %d%%\nUpload %s\n\nlong-press to exit",
+                session, l.ots, l.viewers, h.batteryTempC, h.batteryPct, uploadLine(short = true),
             )
         }
     }
@@ -459,6 +475,106 @@ class MainActivity : ComponentActivity() {
      * One person stands at a measured distance, facing the camera. Face width scales
      * with 1/distance, so k = widthFraction x distance gives distance = k / widthFraction.
      */
+    // ------------------------------------------------------------------ upload
+
+    /** The server and bag key from settings, or null when uploading is off. */
+    private fun uploadTarget(): Uploader.Target? {
+        val url = prefs.getString("server_url", null)?.takeIf { it.isNotBlank() } ?: return null
+        val key = prefs.getString("bag_key", null)?.takeIf { it.isNotBlank() } ?: return null
+        return Uploader.Target(url, key)
+    }
+
+    private fun uploadNow() {
+        if (uploadExecutor.isShutdown) return
+        uploadExecutor.execute { runCatching { uploader.runOnce() }.onFailure { Log.e(TAG, "Upload failed", it) } }
+    }
+
+    private fun uploadLine(short: Boolean = false): String {
+        val s = uploader.status
+        val n = outbox.pendingRecords
+        val waiting = if (n > 0) ", $n waiting" else ""
+        val text = when (s.state) {
+            Uploader.State.OFF -> return "off (no server set)"
+            Uploader.State.IDLE -> "starting$waiting"
+            Uploader.State.OK -> "OK " + (s.lastOkMs?.let { hhmm.format(Date(it)) } ?: "") + waiting
+            Uploader.State.OFFLINE -> "offline, retrying$waiting"
+            Uploader.State.SERVER_ERROR -> "server error (${s.detail}), retrying$waiting"
+            Uploader.State.KEY_REJECTED -> "stopped: ${s.detail}$waiting"
+        }
+        if (short) return text
+        val bag = uploadTarget()?.deviceId ?: ""
+        val rejected = outbox.rejectedBatches().let { if (it > 0) " | $it batches refused" else "" }
+        return "$bag: $text$rejected"
+    }
+
+    private val hhmm = SimpleDateFormat("HH:mm", Locale.US)
+
+    /**
+     * Server address and bag key. The key comes from the server admin
+     * (python -m app.manage create-device) and is shown there only once.
+     */
+    private fun showServerDialog() {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val url = EditText(this).apply {
+            hint = "https://vwatch.example.com"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+            setText(prefs.getString("server_url", ""))
+        }
+        val key = EditText(this).apply {
+            hint = "bag key, e.g. bag-01.Xk3…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+            setText(prefs.getString("bag_key", ""))
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(url)
+            addView(key)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Upload to server")
+            .setMessage("Only anonymous counts and phone health are sent. Sessions recorded while a server is set are uploaded.")
+            .setView(form)
+            .setPositiveButton("Save and test") { _, _ ->
+                val u = url.text.toString().trim().trimEnd('/')
+                val k = key.text.toString().trim()
+                when {
+                    !u.startsWith("https://") && !u.startsWith("http://") -> toast("Address must start with https://")
+                    !BAG_KEY.matches(k) -> toast("That does not look like a bag key (bag-name.secret)")
+                    else -> {
+                        prefs.edit().putString("server_url", u).putString("bag_key", k).apply()
+                        testServer(Uploader.Target(u, k))
+                    }
+                }
+            }
+            .setNeutralButton("Turn off") { _, _ ->
+                prefs.edit().remove("server_url").remove("bag_key").apply()
+                uploadNow()
+                toast("Upload off: sessions are saved on the phone only")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun testServer(t: Uploader.Target) {
+        toast("Testing connection…")
+        uploadExecutor.execute {
+            val r = uploader.test(t)
+            val msg = when {
+                r.code in 200..299 -> "Connected as ${t.deviceId}"
+                r.code == 401 -> "Server reached, but the bag key was not accepted"
+                r.code == 403 -> "Bag ${t.deviceId} is disabled on the server"
+                r.code == 404 -> "No VWatch server at that address"
+                r.code < 0 -> "Could not reach the server: ${r.body}"
+                else -> "Server answered HTTP ${r.code}"
+            }
+            main.post { toast(msg) }
+            if (r.code in 200..299) uploader.runOnce()
+        }
+    }
+
     private fun showCalibrationDialog() {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -523,5 +639,7 @@ class MainActivity : ComponentActivity() {
         const val TAG = "VWatch"
         /** A separate rear camera counts as the wide lens if its view is at least this much wider. */
         const val WIDER_BY = 1.15f
+        /** Matches the server's device ID rule, then the secret part. */
+        val BAG_KEY = Regex("^[a-z0-9][a-z0-9-]{1,62}\\.[A-Za-z0-9_-]{16,}$")
     }
 }
