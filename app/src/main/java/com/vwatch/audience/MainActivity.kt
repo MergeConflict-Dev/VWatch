@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var valRate: TextView
     private lateinit var valSmiles: TextView
     private lateinit var genderLine: TextView
+    private lateinit var ageLine: TextView
     private lateinit var uploadPill: TextView
     private lateinit var phonePill: TextView
     private lateinit var diag: TextView
@@ -89,7 +90,7 @@ class MainActivity : ComponentActivity() {
     private var analysis: ImageAnalysis? = null
     private var analyzer: FaceAnalyzer? = null
     /** The on-phone gender model; null until loaded, or if it failed to load. Analysis thread only. */
-    private var genderModel: GenderClassifier? = null
+    private var faceModel: FaceAttributes? = null
     private var orientationListener: OrientationEventListener? = null
 
     // ---- Analysis-thread state (touch only from analysisExecutor) ----
@@ -129,6 +130,8 @@ class MainActivity : ComponentActivity() {
         val male: Int = 0,
         val female: Int = 0,
         val genderReady: Boolean = false,
+        /** Estimated OTS per age band, in [Config.AGE_BANDS] order. */
+        val byAge: List<Double> = emptyList(),
         val fps: Double = 0.0,
         val inferMs: Double = 0.0,
         val luma: Double = 0.0,
@@ -163,6 +166,7 @@ class MainActivity : ComponentActivity() {
         valRate = findViewById(R.id.valRate)
         valSmiles = findViewById(R.id.valSmiles)
         genderLine = findViewById(R.id.genderLine)
+        ageLine = findViewById(R.id.ageLine)
         uploadPill = findViewById(R.id.uploadPill)
         phonePill = findViewById(R.id.phonePill)
         diag = findViewById(R.id.diag)
@@ -175,8 +179,8 @@ class MainActivity : ComponentActivity() {
         health = DeviceHealth(this)
         calibK = loadCalibration()
         analysisExecutor.execute {
-            genderModel = runCatching { GenderClassifier(this) }
-                .onFailure { Log.w(TAG, "Gender model not loaded", it) }.getOrNull()
+            faceModel = runCatching { FaceAttributes(this) }
+                .onFailure { Log.w(TAG, "Face model not loaded", it) }.getOrNull()
         }
         outbox = Outbox(File(filesDir, "outbox"))
         uploader = Uploader(outbox, ::uploadTarget)
@@ -234,7 +238,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         main.removeCallbacks(uiTick)
         if (sessionActive) stopSession()
-        analysisExecutor.execute { analyzer?.close(); genderModel?.close() }
+        analysisExecutor.execute { analyzer?.close(); faceModel?.close() }
         analysisExecutor.shutdown()
         uploadExecutor.shutdown()
         super.onDestroy()
@@ -272,8 +276,8 @@ class MainActivity : ComponentActivity() {
             .build()
         val fa = analyzer ?: FaceAnalyzer(
             analysisExecutor, ::onFrame,
-            gender = { genderModel },
-            wantsGender = { id -> tracker.wantsGender(id) },
+            faceModel = { faceModel },
+            wantsReading = { id -> tracker.wantsReading(id) },
         ).also { analyzer = it }
         a.setAnalyzer(analysisExecutor, fa)
         analysis = a
@@ -389,7 +393,8 @@ class MainActivity : ComponentActivity() {
             idFixes = tracker.reidMerges,
             male = tracker.maleOts,
             female = tracker.femaleOts,
-            genderReady = genderModel != null,
+            genderReady = faceModel != null,
+            byAge = tracker.otsByAge.toList(),
             fps = fpsEma,
             inferMs = inferEma,
             luma = lumaEma,
@@ -487,6 +492,10 @@ class MainActivity : ComponentActivity() {
                 String.format(Locale.US, "Male %d (%d%%) · Female %d (%d%%)",
                     l.male, 100 * l.male / known, l.female, 100 * l.female / known)
         }
+        ageLine.visibility = if (l.genderReady) View.VISIBLE else View.GONE
+        ageLine.text = Config.AGE_LABELS.indices.joinToString("  ·  ") { i ->
+            "${Config.AGE_LABELS[i]} ${Math.round(l.byAge.getOrElse(i) { 0.0 })}"
+        }
 
         uploadPill.text = uploadText()
         tintDot(uploadPill, uploadColor())
@@ -509,7 +518,7 @@ class MainActivity : ComponentActivity() {
             Locale.US,
             "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f · %s\n%s · %s · heat %s",
             l.facesNow, l.facingNow, l.idFixes,
-            l.fps, l.inferMs, l.luma, genderModel?.let { "m/f ${it.inferenceMs} ms" } ?: "no m/f model",
+            l.fps, l.inferMs, l.luma, faceModel?.let { "face model ${it.inferenceMs} ms" } ?: "no face model",
             lens, if (calibK != null) "distance set" else "no distance cal.",
             DeviceHealth.thermalName(h.thermalStatus),
         )

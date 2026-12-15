@@ -80,6 +80,14 @@ def analyze(session: Path):
         print(f"Gender     OTS male {count('male')} | female {count('female')} | not estimated {unknown}"
               f" ({100 * unknown / ots:.0f}%)")
         print(f"           viewers male {count('male', True)} | female {count('female', True)}")
+    if tracks and "age_band" in tracks[0]:
+        bands = ["under_20", "20_29", "30_39", "40_49", "50_plus"]
+        ots_age = Counter(t["age_band"] for t in tracks)
+        view_age = Counter(t["age_band"] for t in tracks if t["is_viewer"] == "true")
+        unknown = ots - sum(ots_age[b] for b in bands)
+        print("Age        OTS " + " | ".join(f"{b} {ots_age[b]}" for b in bands) +
+              f" | not estimated {unknown} ({100 * unknown / ots:.0f}%)")
+        print("           viewers " + " | ".join(f"{b} {view_age[b]}" for b in bands))
 
     by_hour = Counter()
     by_hour_v = Counter()

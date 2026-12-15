@@ -58,6 +58,15 @@ class TrackEvent(Base):
     # "male", "female", or None when the phone could not estimate it (face too small,
     # side-on or blurred). An estimate from a model, never stored with any face data.
     gender: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # Likeliest of schemas.AGE_BANDS, or None when the phone could not estimate age.
+    age_band: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # P(each band), averaged on the phone. The age mix adds these up rather than counting
+    # age_band, which would lose most people in their 30s and 40s (see tools/face/README.md).
+    age_p_under_20: Mapped[float | None] = mapped_column(Float, nullable=True)
+    age_p_20_29: Mapped[float | None] = mapped_column(Float, nullable=True)
+    age_p_30_39: Mapped[float | None] = mapped_column(Float, nullable=True)
+    age_p_40_49: Mapped[float | None] = mapped_column(Float, nullable=True)
+    age_p_50_plus: Mapped[float | None] = mapped_column(Float, nullable=True)
     received_ms: Mapped[int] = mapped_column(BigInteger)
 
 

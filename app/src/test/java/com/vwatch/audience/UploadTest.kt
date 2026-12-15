@@ -40,7 +40,7 @@ class UploadTest {
         assertEquals(
             "{\"session_id\":\"20261214_101500\",\"track_id\":7,\"start_ms\":${now - 5000},\"end_ms\":${now - 1000}," +
                 "\"facing_ms\":3000,\"is_viewer\":true,\"positive_reaction\":false,\"min_distance_m\":1.500," +
-                "\"max_distance_m\":3.200,\"mean_abs_yaw\":8.250,\"mean_sharpness\":42.000,\"lens\":\"main\",\"gender\":null}",
+                "\"max_distance_m\":3.200,\"mean_abs_yaw\":8.250,\"mean_sharpness\":42.000,\"lens\":\"main\",\"gender\":null,\"age_band\":null,\"age_probs\":null}",
             json,
         )
     }

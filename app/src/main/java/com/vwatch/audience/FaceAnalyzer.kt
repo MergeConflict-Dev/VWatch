@@ -21,10 +21,10 @@ import kotlin.math.abs
 class FaceAnalyzer(
     private val executor: Executor,
     private val onResult: (FrameResult) -> Unit,
-    /** The gender model, or null when it is unavailable. Called on the analysis thread. */
-    private val gender: () -> GenderClassifier? = { null },
-    /** Whether the person with this ML Kit ID still needs gender readings. */
-    private val wantsGender: (Int) -> Boolean = { false },
+    /** The male/female and age model, or null when it is unavailable. Called on the analysis thread. */
+    private val faceModel: () -> FaceAttributes? = { null },
+    /** Whether the person with this ML Kit ID still needs model readings. */
+    private val wantsReading: (Int) -> Boolean = { false },
 ) : ImageAnalysis.Analyzer {
 
     private val detector: FaceDetector = FaceDetection.getClient(
@@ -73,7 +73,7 @@ class FaceAnalyzer(
                         planes[1].buffer, planes[2].buffer, planes[1].rowStride, planes[1].pixelStride,
                         image.width, image.height,
                     )
-                    val classifier = gender()
+                    val classifier = faceModel()
                     var classified = 0
                     val upright = rotation % 180 == 0
                     val uw = if (upright) image.width else image.height
@@ -87,21 +87,21 @@ class FaceAnalyzer(
                         val sharpness = ImageMath.laplacianVariance(luma, r[0], r[1], r[2], r[3])
                         val id = f.trackingId
                         val w = b.width().toFloat()
-                        val maleProb = if (
-                            classifier != null && id != null && classified < Config.GENDER_MAX_PER_FRAME &&
-                            w >= Config.GENDER_MIN_FACE_PX && sharpness >= Config.GENDER_MIN_SHARPNESS &&
-                            abs(f.headEulerAngleY) <= Config.GENDER_MAX_ANGLE_DEG &&
-                            abs(f.headEulerAngleX) <= Config.GENDER_MAX_ANGLE_DEG &&
-                            wantsGender(id)
+                        val reading = if (
+                            classifier != null && id != null && classified < Config.FACE_MODEL_MAX_PER_FRAME &&
+                            w >= Config.FACE_MODEL_MIN_FACE_PX && sharpness >= Config.FACE_MODEL_MIN_SHARPNESS &&
+                            abs(f.headEulerAngleY) <= Config.FACE_MODEL_MAX_ANGLE_DEG &&
+                            abs(f.headEulerAngleX) <= Config.FACE_MODEL_MAX_ANGLE_DEG &&
+                            wantsReading(id)
                         ) {
                             classified++
                             ImageMath.cropRgb(
                                 luma, b.exactCenterX(), b.exactCenterY(),
-                                maxOf(w, b.height().toFloat()) * GenderClassifier.CROP_MARGIN,
-                                rotation, GenderClassifier.SIZE, classifier.input,
+                                maxOf(w, b.height().toFloat()) * FaceAttributes.CROP_MARGIN,
+                                rotation, FaceAttributes.SIZE, classifier.input,
                             )
-                            runCatching { classifier.maleProb() }
-                                .onFailure { Log.w(TAG, "Gender model failed", it) }.getOrNull()
+                            runCatching { classifier.run() }
+                                .onFailure { Log.w(TAG, "Face model failed", it) }.getOrNull()
                         } else null
                         FaceObs(
                             trackingId = f.trackingId,
@@ -114,7 +114,8 @@ class FaceAnalyzer(
                             roll = f.headEulerAngleZ,
                             smile = f.smilingProbability,
                             sharpness = sharpness,
-                            maleProb = maleProb,
+                            maleProb = reading?.maleProb,
+                            ageProbs = reading?.ageProbs,
                         )
                     }
                     onResult(

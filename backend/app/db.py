@@ -18,6 +18,12 @@ def make_engine(url: str) -> Engine:
 # alters existing ones, so these are added here. Each entry: table, column, SQL type.
 ADDED_COLUMNS = [
     ("track_events", "gender", "VARCHAR(8)"),
+    ("track_events", "age_band", "VARCHAR(8)"),
+    ("track_events", "age_p_under_20", "FLOAT"),
+    ("track_events", "age_p_20_29", "FLOAT"),
+    ("track_events", "age_p_30_39", "FLOAT"),
+    ("track_events", "age_p_40_49", "FLOAT"),
+    ("track_events", "age_p_50_plus", "FLOAT"),
 ]
 
 

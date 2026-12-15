@@ -68,9 +68,16 @@ def _insert_ignoring_duplicates(db: Session, model, rows: list[dict], keys: list
     return inserted
 
 
+def _track_row(device_id: str, received: int, t: schemas.TrackIn) -> dict:
+    row = t.model_dump(exclude={"age_probs"})
+    probs = t.age_probs or [None] * len(schemas.AGE_BANDS)
+    row.update({f"age_p_{b}": p for b, p in zip(schemas.AGE_BANDS, probs)})
+    return dict(device_id=device_id, received_ms=received, **row)
+
+
 def ingest(db: Session, device: Device, body: schemas.IngestIn) -> schemas.IngestOut:
     received = now_ms()
-    track_rows = [dict(device_id=device.id, received_ms=received, **t.model_dump()) for t in body.tracks]
+    track_rows = [_track_row(device.id, received, t) for t in body.tracks]
     health_rows = [dict(device_id=device.id, **h.model_dump()) for h in body.health]
 
     tracks_in = _insert_ignoring_duplicates(db, TrackEvent, track_rows, ["device_id", "session_id", "track_id"])
@@ -145,7 +152,29 @@ def summary(db: Session, from_ms: int, to_ms: int, device_id: str | None = None)
         female_ots=int(f_ots),
         male_viewers=int(m_view),
         female_viewers=int(f_view),
+        **_by_age(db, from_ms, to_ms, device_id),
     )
+
+
+def _by_age(db: Session, from_ms: int, to_ms: int, device_id: str | None) -> dict:
+    cols = [getattr(TrackEvent, f"age_p_{b}") for b in schemas.AGE_BANDS]
+    has_age = TrackEvent.age_p_under_20.is_not(None)
+    viewer_with_age = TrackEvent.is_viewer & has_age
+    row = db.execute(
+        select(
+            _sum(case((has_age, 1), else_=0)),
+            _sum(case((viewer_with_age, 1), else_=0)),
+            *[_sum(c) for c in cols],
+            *[_sum(case((viewer_with_age, c), else_=0.0)) for c in cols],
+        ).where(*_where(from_ms, to_ms, device_id))
+    ).one()
+    n = len(cols)
+    return {
+        "age_estimated_ots": int(row[0]),
+        "age_estimated_viewers": int(row[1]),
+        "ots_by_age": {b: round(float(v), 2) for b, v in zip(schemas.AGE_BANDS, row[2:2 + n])},
+        "viewers_by_age": {b: round(float(v), 2) for b, v in zip(schemas.AGE_BANDS, row[2 + n:])},
+    }
 
 
 def bucket_starts(from_ms: int, to_ms: int, size: int, offset_ms: int) -> list[int]:

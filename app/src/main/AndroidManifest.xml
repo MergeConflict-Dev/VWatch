@@ -40,7 +40,7 @@
         </service>
 
         <!-- ONNX Runtime (male/female model) starts its own usage reporting to Microsoft at
-             app launch through this provider. Removed, and switched off in GenderClassifier too. -->
+             app launch through this provider. Removed, and switched off in FaceAttributes too. -->
         <provider
             android:name="ai.onnxruntime.TelemetryInitializer"
             android:authorities="${applicationId}.onnxruntime_telemetry_initializer"

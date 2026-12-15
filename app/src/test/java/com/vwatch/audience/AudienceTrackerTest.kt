@@ -14,8 +14,8 @@ class AudienceTrackerTest {
     /** A face whose top-left corner is at [x], [y] (image 480 x 640). */
     private fun faceAt(
         id: Int, x: Float, y: Float = 100f, width: Float = 64f, yaw: Float = 0f, sharp: Double = 50.0,
-        male: Float? = null,
-    ) = FaceObs(id, x, y, x + width, y + width, yaw, 0f, 0f, 0.1f, sharp, male)
+        male: Float? = null, age: FloatArray? = null,
+    ) = FaceObs(id, x, y, x + width, y + width, yaw, 0f, 0f, 0.1f, sharp, male, age)
 
     private fun frame(t: Long, vararg faces: FaceObs) =
         FrameResult(t, 480, 640, 90, faces.toList(), 20, 120.0)
@@ -279,7 +279,7 @@ class AudienceTrackerTest {
         tr.feed(0, 1500) { faceAt(1, 100f, male = 0.9f) }
         val s = tr.finishAll().single()
         assertEquals("male", s.gender)
-        assertEquals(Config.GENDER_SAMPLES_PER_TRACK, s.genderSamples)
+        assertEquals(Config.FACE_MODEL_SAMPLES_PER_TRACK, s.genderSamples)
         assertEquals(1, tr.maleOts)
         assertEquals(1, tr.maleViewers)
         assertEquals(0, tr.femaleOts)
@@ -311,13 +311,13 @@ class AudienceTrackerTest {
     @Test
     fun stopsAskingForReadingsOnceItHasEnough() {
         val tr = AudienceTracker()
-        assertTrue("unknown face", tr.wantsGender(1))
+        assertTrue("unknown face", tr.wantsReading(1))
         var t = 0L
-        repeat(Config.GENDER_SAMPLES_PER_TRACK) {
+        repeat(Config.FACE_MODEL_SAMPLES_PER_TRACK) {
             tr.update(frame(t, faceAt(1, 100f, male = 0.8f)))
             t += 66
         }
-        assertFalse(tr.wantsGender(1))
+        assertFalse(tr.wantsReading(1))
         tr.update(frame(t, faceAt(1, 100f, male = 0.1f))) // extra readings are ignored
         assertEquals("male", tr.finishAll().single().gender)
     }
@@ -338,5 +338,62 @@ class AudienceTrackerTest {
         tr.update(frame(0, faceAt(1, 100f, male = 0.9f)))
         tr.finishAll()
         assertEquals(0, tr.maleOts)
+    }
+
+    // ---- age bands ----
+
+    private fun ages(vararg p: Float) = p
+
+    @Test
+    fun ageMixAddsUpEachPersonsProbabilities() {
+        val tr = AudienceTracker()
+        tr.feed(0, 1500) { faceAt(1, 100f, age = ages(0.05f, 0.7f, 0.2f, 0.03f, 0.02f)) }
+        val first = tr.finishAll()
+        tr.feed(5000, 5600) { faceAt(2, 400f, age = ages(0f, 0.4f, 0.6f, 0f, 0f)) }
+        val people = first + tr.finishAll()
+        assertEquals(listOf("20_29", "30_39"), people.map { it.ageBand })
+        assertEquals(0.7f, people[0].ageConfidence!!, 1e-4f)
+        assertEquals(1.1, tr.otsByAge[1], 1e-4)       // 0.7 + 0.4
+        assertEquals(0.8, tr.otsByAge[2], 1e-4)       // 0.2 + 0.6
+        assertEquals(2.0, tr.otsByAge.sum(), 1e-4)    // one whole person each
+        assertEquals(0.7, tr.viewersByAge[1], 1e-4)   // only person 1 watched for 1 s
+        assertEquals(2, tr.ageEstimatedOts)
+        assertEquals(1, tr.ageEstimatedViewers)
+    }
+
+    @Test
+    fun ageIsAveragedOverReadings() {
+        val tr = AudienceTracker()
+        var k = 0
+        tr.feed(0, 1500) {
+            k++
+            if (k <= 2) faceAt(1, 100f, age = ages(0f, 0.05f, 0.9f, 0.05f, 0f))
+            else faceAt(1, 100f, age = ages(0f, 0.1f, 0.27f, 0.63f, 0f))
+        }
+        val s = tr.finishAll().single()
+        assertEquals(5, Config.FACE_MODEL_SAMPLES_PER_TRACK)
+        assertEquals("30_39", s.ageBand) // 0.52 on average against 0.40 for the 40s
+        assertEquals(0.522f, s.ageProbs!![2], 1e-3f)
+    }
+
+    @Test
+    fun oneAgeReadingIsNotEnough() {
+        val tr = AudienceTracker()
+        tr.feed(0, 1500) { t -> faceAt(1, 100f, age = if (t == 0L) ages(1f, 0f, 0f, 0f, 0f) else null) }
+        val s = tr.finishAll().single()
+        assertNull(s.ageBand)
+        assertNull(s.ageProbs)
+        assertEquals(0.0, tr.otsByAge.sum(), 0.0)
+        assertEquals(0, tr.ageEstimatedOts)
+    }
+
+    @Test
+    fun ageIsUploadedWithItsProbabilities() {
+        val tr = AudienceTracker()
+        val t0 = System.currentTimeMillis() - 60_000 // the upload format refuses clocks that were never set
+        tr.feed(t0, t0 + 1500) { faceAt(1, 100f, age = ages(0f, 0f, 0f, 0.1f, 0.9f)) }
+        val s = tr.finishAll().single()
+        val json = UploadFormat.track("s1", s, "main", s.endMs)!!
+        assertTrue(json, json.contains("\"age_band\":\"50_plus\",\"age_probs\":[0.000,0.000,0.000,0.100,0.900]"))
     }
 }

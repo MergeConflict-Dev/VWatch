@@ -21,6 +21,8 @@ data class FaceObs(
     val sharpness: Double,
     /** P(perceived male) from the on-phone model, or null when the face was not classified this frame. */
     val maleProb: Float? = null,
+    /** P(each of [Config.AGE_BANDS]) from the same model run, or null when not classified this frame. */
+    val ageProbs: FloatArray? = null,
 ) {
     val width: Float get() = right - left
     val height: Float get() = bottom - top

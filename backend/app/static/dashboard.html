@@ -106,7 +106,15 @@ button:focus-visible, select:focus-visible, input:focus-visible, svg:focus-visib
 .tooltip .row { display: flex; align-items: center; gap: 8px; }
 .tooltip .row strong { font-size: 14px; min-width: 44px; }
 .tooltip .key { width: 12px; height: 2px; border-radius: 1px; display: inline-block; }
-.gender { margin-bottom: 12px; position: relative; }
+.pair { grid-template-columns: 1fr 1fr; margin-bottom: 12px; align-items: start; }
+@media (max-width: 860px) { .pair { grid-template-columns: 1fr; } }
+.gender, .ages { position: relative; }
+.arows { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; margin: 14px 0 8px; }
+.arows .lab { color: var(--text-secondary); font-size: 13px; }
+.arows .track { height: 14px; outline-offset: 2px; }
+.arows .bar { height: 100%; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.arows .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.arows .num strong { font-weight: 600; }
 .gbar { display: flex; gap: 2px; height: 14px; margin: 14px 0 12px; }
 .gbar > div { min-width: 4px; height: 100%; outline-offset: 2px; }
 .gbar > div:first-child { border-radius: 4px 0 0 4px; }
@@ -187,6 +195,7 @@ tr:last-child td { border-bottom: 0; }
         <div class="note">Viewers who smiled</div></div>
     </div>
 
+    <div class="grid pair">
     <section class="card gender" aria-labelledby="g-title">
       <div class="chart-head">
         <div>
@@ -199,6 +208,19 @@ tr:last-child td { border-bottom: 0; }
       <div class="muted small" id="g-ots" style="margin-top:8px"></div>
       <div class="tooltip" id="g-tip" role="status"></div>
     </section>
+
+    <section class="card ages" aria-labelledby="a-title">
+      <div class="chart-head">
+        <div>
+          <h2 id="a-title">Viewers by age</h2>
+          <div class="muted small">Estimated mix: each person adds their chance of being in each band, so counts are approximate.</div>
+        </div>
+      </div>
+      <div class="arows" id="a-rows" role="list"></div>
+      <div class="muted small" id="a-note"></div>
+      <div class="tooltip" id="a-tip" role="status"></div>
+    </section>
+    </div>
 
     <figure class="card" style="margin:0">
       <div class="chart-head">
@@ -355,6 +377,7 @@ function render() {
   const per = { "15m": "per 15 minutes", "1h": "per hour", "1d": "per day" }[bucket];
   $("chart-title").textContent = `Viewers and opportunities to see, ${per}`;
   renderGender(s);
+  renderAge(s);
   renderBagFilter(bags);
   renderChart(series.buckets, bucket);
   renderChartTable(series.buckets, bucket);
@@ -396,6 +419,40 @@ function renderGender(s) {
   $("g-ots").textContent = s.ots
     ? `Of all ${fmtCount(s.ots)} opportunities to see: male ${fmtCount(s.male_ots ?? 0)} · female ${fmtCount(s.female_ots ?? 0)}`
     : "";
+}
+
+const AGE_BANDS = [["under_20", "Under 20"], ["20_29", "20–29"], ["30_39", "30–39"], ["40_49", "40–49"], ["50_plus", "50+"]];
+
+function renderAge(s) {
+  const by = s.viewers_by_age || {};
+  const counts = AGE_BANDS.map(([k]) => by[k] ?? 0);
+  const known = counts.reduce((a, b) => a + b, 0);
+  const people = s.age_estimated_viewers ?? Math.round(known);
+  const approx = (n) => fmtCount(Math.round(n));
+  const max = Math.max(1, ...counts);
+  const pct = (n) => (known ? `${Math.round((n / known) * 100)}%` : "–");
+  const rows = $("a-rows"), tip = $("a-tip");
+  const hide = () => { tip.style.display = "none"; };
+  rows.replaceChildren(...AGE_BANDS.flatMap(([, label], i) => {
+    const n = counts[i];
+    const track = el("div", { class: "track", tabindex: "0", role: "listitem",
+      "aria-label": `${label}: about ${approx(n)} viewers, ${pct(n)} of viewers with an age estimate` },
+      el("div", { class: "bar", style: `width:${(n / max) * 100}%` }));
+    const show = () => {
+      tip.replaceChildren(tipRow(Math.round(n), `viewers aged ${label} (estimate)`, "var(--series-1)"),
+        el("div", { class: "when", style: "margin:4px 0 0" }, `${pct(n)} of viewers with an age estimate`));
+      tip.style.display = "block";
+      const card = rows.parentElement.getBoundingClientRect(), r = track.getBoundingClientRect();
+      tip.style.left = `${Math.min(r.left - card.left + 8, card.width - tip.offsetWidth - 8)}px`;
+      tip.style.top = `${r.bottom - card.top + 6}px`;
+    };
+    track.onmouseenter = show; track.onfocus = show; track.onmouseleave = hide; track.onblur = hide;
+    return [el("span", { class: "lab" }, label), track,
+      el("span", { class: "num" }, el("strong", {}, `≈ ${approx(n)}`), el("span", { class: "muted" }, `  ${pct(n)}`))];
+  }));
+  const unknown = Math.max(0, s.viewers - people);
+  $("a-note").textContent = s.viewers === 0 ? "No viewers in this period."
+    : `Mix of the ${fmtCount(people)} viewers with an age estimate; ${fmtCount(unknown)} not estimated.`;
 }
 
 function renderBagFilter(bags) {

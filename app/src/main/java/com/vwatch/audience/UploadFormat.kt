@@ -32,6 +32,10 @@ object UploadFormat {
             "mean_sharpness" to t.meanSharpness.coerceAtLeast(0.0),
             "lens" to lens.take(16),
             "gender" to t.gender?.takeIf { it == "male" || it == "female" },
+            "age_band" to t.ageBand?.takeIf { it in Config.AGE_BANDS },
+            // A non-finite value would make the server refuse the whole batch, so drop the list instead.
+            "age_probs" to t.ageProbs?.takeIf { p -> p.size == Config.AGE_BANDS.size && p.all { it.isFinite() } }
+                ?.map { it.coerceIn(0f, 1f) },
         )
     }
 
@@ -68,6 +72,7 @@ object UploadFormat {
         is Float -> if (v.isFinite()) String.format(Locale.US, "%.3f", v) else "null"
         is Double -> if (v.isFinite()) String.format(Locale.US, "%.3f", v) else "null"
         is String -> quote(v)
+        is List<*> -> v.joinToString(",", "[", "]") { value(it) }
         else -> error("unsupported JSON value: ${v::class}")
     }
 

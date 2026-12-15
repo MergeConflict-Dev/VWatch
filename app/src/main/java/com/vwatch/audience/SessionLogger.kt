@@ -30,7 +30,8 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
         tracks.write(
             "session_id,track_id,start_time,start_ms,end_ms,duration_ms,frames,facing_frames,facing_ms," +
                 "is_viewer,positive_reaction,max_face_px,min_distance_m,max_distance_m,mean_abs_yaw,min_abs_yaw," +
-                "max_smile_facing,mean_sharpness,max_sharpness,lens,gender,male_prob,gender_samples\n"
+                "max_smile_facing,mean_sharpness,max_sharpness,lens,gender,male_prob,gender_samples,age_band,age_conf," +
+                Config.AGE_BANDS.joinToString(",") { "p_age_$it" } + "\n"
         )
         health.write(
             "session_id,time,time_ms,battery_pct,charging,battery_temp_c,thermal_status,thermal_headroom," +
@@ -51,6 +52,8 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
                 fmt(t.meanAbsYaw), fmt(t.minAbsYaw),
                 fmt(t.maxSmileWhileFacing), fmt(t.meanSharpness), fmt(t.maxSharpness), lens,
                 t.gender ?: "", t.maleProb?.let { fmt(it) } ?: "", t.genderSamples,
+                t.ageBand ?: "", t.ageConfidence?.let { fmt(it) } ?: "",
+                *Array(Config.AGE_BANDS.size) { k -> t.ageProbs?.let { fmt(it[k]) } ?: "" },
             ).joinToString(",") + "\n"
         )
         tracks.flush()
@@ -136,6 +139,13 @@ class SessionStats(private val startMs: Long, private val startHealth: DeviceHea
             appendLine("female_ots=${t.femaleOts}")
             appendLine("male_viewers=${t.maleViewers}")
             appendLine("female_viewers=${t.femaleViewers}")
+            // Age mix: sums of each person's band probabilities, so not whole numbers.
+            appendLine("age_estimated_ots=${t.ageEstimatedOts}")
+            appendLine("age_estimated_viewers=${t.ageEstimatedViewers}")
+            Config.AGE_BANDS.forEachIndexed { i, band ->
+                appendLine("age_${band}_ots=${f(t.otsByAge[i])}")
+                appendLine("age_${band}_viewers=${f(t.viewersByAge[i])}")
+            }
             appendLine("flicker_tracks_ignored=${t.flickerTotal}")
             appendLine("untracked_detections=${t.untrackedDetections}")
             appendLine("id_changes_merged=${t.reidMerges}")

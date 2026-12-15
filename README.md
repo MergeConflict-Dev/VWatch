@@ -5,7 +5,7 @@ An Android app that sits in the ad bag, watches the street through the rear came
 - **OTS (opportunities to see):** people whose face is detected.
 - **Viewers:** people facing the screen for at least 1 second.
 - **Positive reactions:** viewers who smiled.
-- **Male / female:** an estimate per person, from a small model that runs on the phone. People the model cannot judge (side-on, small or blurred faces) are counted but left unestimated.
+- **Male / female and age mix:** estimates from one small model that runs on the phone. Age bands: under 20, 20–29, 30–39, 40–49, 50+. People the model cannot judge (side-on, small or blurred faces) are counted but left unestimated.
 
 It also logs battery, heat and frame rate. Phase 0 answers three questions before we build the full product:
 
@@ -13,7 +13,7 @@ It also logs battery, heat and frame rate. Phase 0 answers three questions befor
 2. Does the phone survive a 4-hour shift in a closed bag?
 3. How often is one person split into two tracks and counted twice?
 
-There is no age or emotion model yet; those come in Phase 2. Emotion is limited to ML Kit's smile score.
+There is no emotion model yet; emotion is limited to ML Kit's smile score.
 
 The plan, R&D notes and the progress tracker are in the shared [VWatch plan doc](https://claude.ai/artifact/X46zRzvNf6uNsi7rGUxwE5).
 
@@ -25,8 +25,8 @@ The backend that receives bag uploads and serves the live dashboard is in [backe
 - The app sends nothing until a server address and bag key are entered under **Server**. It then sends only the same numbers it logs, to that server only.
 - ML Kit's own usage reporting to Google is disconnected in the manifest, and ONNX Runtime's usage reporting is removed in the manifest and switched off in code, so the VWatch server is the only place data goes.
 - Release builds talk to the server over HTTPS only. Debug builds also allow plain http, for a test server on a laptop.
-- Logs hold only numbers: times, durations, head angles, face size in pixels, estimated distance, sharpness, smile score, male/female estimate, battery and heat. Nothing in them can identify a person.
-- The male/female model reads a small 96×96 face crop in memory, gives one number (how likely the face is male) and the crop is overwritten by the next face. Only the averaged result per person is kept.
+- Logs hold only numbers: times, durations, head angles, face size in pixels, estimated distance, sharpness, smile score, male/female and age-band estimates, battery and heat. Nothing in them can identify a person.
+- The face model reads a small 96×96 face crop in memory and gives six numbers (how likely the face is male, and how likely each age band is); the crop is overwritten by the next face. Only the averaged result per person is kept.
 
 ## Build and install
 
@@ -121,7 +121,7 @@ All thresholds are in [Config.kt](app/src/main/java/com/vwatch/audience/Config.k
 | `Uploader.kt` | Sends the queue to `POST /v1/ingest`; handles retries, wrong keys and refused batches |
 | `DeviceHealth.kt` | Battery, temperature and Android thermal status |
 | `OverlayView.kt` | Face boxes on the preview |
-| `GenderClassifier.kt` | Runs the on-phone male/female model (`assets/gender.onnx`) with ONNX Runtime |
+| `FaceAttributes.kt` | Runs the on-phone male/female and age model (`assets/face_model.onnx`) with ONNX Runtime |
 | `ImageMath.kt` | Rotation mapping, sharpness maths and the face crop for the model (unit-tested) |
 
 ## Known limits in Phase 0
@@ -131,8 +131,9 @@ All thresholds are in [Config.kt](app/src/main/java/com/vwatch/audience/Config.k
 - Distance is an estimate from face size. It assumes an adult face and needs calibration per lens and per phone model.
 - "Facing the camera" is a proxy for looking at the ad. The 1-second dwell and ±20° limits are starting values.
 - The smile score comes from ML Kit's built-in classifier. It works only on near-frontal faces.
-- Male/female is an estimate of appearance, not of how anyone identifies. The app asks the model only about clear faces at least 40 px wide and within 25° of frontal, averages up to 5 readings per person, and gives an answer only when the average is clearly one way (below 0.30 or above 0.70). Everyone else is "not estimated". Accuracy per group and on small faces is in `tools/gender/` and in the plan doc.
+- Male/female is an estimate of appearance, not of how anyone identifies. The app asks the model only about clear faces at least 40 px wide and within 25° of frontal, averages up to 5 readings per person, and gives an answer only when the average is clearly one way (below 0.30 or above 0.70). Everyone else is "not estimated". Accuracy per group and on small faces is in [tools/face/](tools/face/README.md) and in the plan doc.
+- Age is harder than male/female: one frame picks the exact band 60% of the time (93% within one band), and people in their 30s and 40s are often placed a band younger. So age is reported as a crowd mix: each person's band probabilities are added up, which tracks the true mix within about 3 points on FairFace. Treat it as a rough mix of the crowd, not a per-person fact.
 
 ## Credits
 
-The male/female model is trained on the [FairFace](https://github.com/joojs/fairface) dataset by Kärkkäinen and Joo, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [tools/gender/README.md](tools/gender/README.md).
+The male/female and age model is trained on the [FairFace](https://github.com/joojs/fairface) dataset by Kärkkäinen and Joo, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [tools/face/README.md](tools/face/README.md).

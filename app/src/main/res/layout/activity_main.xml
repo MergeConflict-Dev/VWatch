@@ -106,6 +106,17 @@
             android:text="Male 0 · Female 0"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/ageLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:text="&lt;20 0  ·  20s 0  ·  30s 0  ·  40s 0  ·  50+ 0"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout

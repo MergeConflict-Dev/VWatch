@@ -10,6 +10,10 @@ FUTURE_SLACK_MS = 24 * 3600 * 1000
 
 DEVICE_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{1,62}$"
 
+# Age bands the app reports, youngest first. Same names as Config.AGE_BANDS in the app.
+AGE_BANDS = ("under_20", "20_29", "30_39", "40_49", "50_plus")
+AgeBand = Literal["under_20", "20_29", "30_39", "40_49", "50_plus"]
+
 
 def _check_time(ms: int) -> int:
     now = int(time.time() * 1000)
@@ -33,8 +37,21 @@ class TrackIn(BaseModel):
     lens: str | None = Field(default=None, max_length=16)
     # The phone's male/female estimate; None when it could not tell.
     gender: Literal["male", "female"] | None = None
+    # The phone's age estimate: likeliest band, and P(each band) in AGE_BANDS order. None when it could not tell.
+    age_band: AgeBand | None = None
+    age_probs: list[float] | None = Field(default=None, min_length=5, max_length=5)
 
     _times = field_validator("start_ms", "end_ms")(_check_time)
+
+    @field_validator("age_probs")
+    @classmethod
+    def _probs(cls, v):
+        if v is not None:
+            if any(not 0 <= p <= 1 for p in v):
+                raise ValueError("age_probs must be between 0 and 1")
+            if not 0.95 <= sum(v) <= 1.05:
+                raise ValueError("age_probs must add up to 1")
+        return v
 
     @model_validator(mode="after")
     def _order(self):
@@ -109,6 +126,12 @@ class SummaryOut(BaseModel):
     female_ots: int = 0
     male_viewers: int = 0
     female_viewers: int = 0
+    # Estimated people per age band (every band present, youngest first): sums of each person's
+    # band probabilities, so not whole numbers. People without an age estimate are in none.
+    ots_by_age: dict[str, float] = Field(default_factory=dict)
+    viewers_by_age: dict[str, float] = Field(default_factory=dict)
+    age_estimated_ots: int = 0
+    age_estimated_viewers: int = 0
 
 
 class BucketOut(BaseModel):

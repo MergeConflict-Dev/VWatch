@@ -24,6 +24,12 @@ import kotlin.math.hypot
  * above [maleAt]), female (at or below [femaleAt]) or unknown (too few readings,
  * or the model was unsure). Totals count only people who counted as OTS.
  *
+ * Age: the same readings carry P(each age band), averaged per person. The crowd's
+ * age mix adds up those averaged probabilities ([otsByAge], [viewersByAge]): on
+ * FairFace this tracks the true mix within about 3 points, while counting only
+ * confident answers loses most people in their 30s and 40s. The likeliest band is
+ * kept per person for the logs.
+ *
  * Holds only numbers per track, never images. Not thread-safe:
  * call from one thread (the analysis thread).
  */
@@ -37,8 +43,8 @@ class AudienceTracker(
     private val minHitRatio: Float = Config.MIN_HIT_RATIO,
     /** Faces with less detail than this (Laplacian variance) are phantoms on blank or dark scenes. */
     private val minSharpness: Double = Config.MIN_FACE_SHARPNESS,
-    private val genderSamples: Int = Config.GENDER_SAMPLES_PER_TRACK,
-    private val genderMinSamples: Int = Config.GENDER_MIN_SAMPLES,
+    private val genderSamples: Int = Config.FACE_MODEL_SAMPLES_PER_TRACK,
+    private val genderMinSamples: Int = Config.FACE_MODEL_MIN_SAMPLES,
     private val maleAt: Float = Config.GENDER_MALE_AT,
     private val femaleAt: Float = Config.GENDER_FEMALE_AT,
     private val smileThreshold: Float = Config.SMILE_THRESHOLD,
@@ -53,6 +59,8 @@ class AudienceTracker(
         var isOts = false
         var maleProbSum = 0.0
         var genderN = 0
+        val ageProbSum = DoubleArray(Config.AGE_BANDS.size)
+        var ageN = 0
         var lastSeenMs = firstSeenMs
         /** Last box, as fractions of the image's longer side. */
         var cx = 0f
@@ -98,6 +106,12 @@ class AudienceTracker(
         /** Average P(perceived male) over the readings, or null with none. */
         val maleProb: Float? = null,
         val genderSamples: Int = 0,
+        /** Likeliest of [Config.AGE_BANDS], or null with too few readings. */
+        val ageBand: String? = null,
+        /** Averaged probability of the likeliest band, or null with too few readings. */
+        val ageConfidence: Float? = null,
+        /** Averaged P(each band), in [Config.AGE_BANDS] order, or null with too few readings. */
+        val ageProbs: FloatArray? = null,
     ) {
         val durationMs: Long get() = endMs - startMs
     }
@@ -126,6 +140,12 @@ class AudienceTracker(
     var femaleOts = 0; private set
     var maleViewers = 0; private set
     var femaleViewers = 0; private set
+    /** Estimated OTS and viewers per age band (sums of probabilities), in [Config.AGE_BANDS] order. */
+    val otsByAge = DoubleArray(Config.AGE_BANDS.size)
+    val viewersByAge = DoubleArray(Config.AGE_BANDS.size)
+    /** People with an age estimate (enough readings), all and viewers only. */
+    var ageEstimatedOts = 0; private set
+    var ageEstimatedViewers = 0; private set
 
     /** Detections ignored because the box held almost no detail (phantoms on blank scenes). */
     var blankRejected = 0L; private set
@@ -138,7 +158,7 @@ class AudienceTracker(
      * Whether the face with this ML Kit ID should be classified this frame: a face
      * not yet tracked (it may be new), or a person with fewer than [genderSamples] readings.
      */
-    fun wantsGender(mlKitId: Int): Boolean {
+    fun wantsReading(mlKitId: Int): Boolean {
         val t = byMlKitId[mlKitId] ?: return true
         return t.genderN < genderSamples
     }
@@ -170,6 +190,12 @@ class AudienceTracker(
                 if (t.genderN < genderSamples && p in 0f..1f) {
                     t.maleProbSum += p
                     t.genderN++
+                }
+            }
+            f.ageProbs?.let { a ->
+                if (t.ageN < genderSamples && a.size == t.ageProbSum.size) {
+                    for (k in a.indices) t.ageProbSum[k] += a[k]
+                    t.ageN++
                 }
             }
             t.cx = (f.left + f.right) / 2f / longSide
@@ -292,6 +318,19 @@ class AudienceTracker(
             "male" -> { maleOts++; if (t.isViewer) maleViewers++ }
             "female" -> { femaleOts++; if (t.isViewer) femaleViewers++ }
         }
+        var ageProbs: FloatArray? = null
+        var ageIdx = -1
+        if (t.ageN >= genderMinSamples) {
+            val probs = FloatArray(t.ageProbSum.size) { (t.ageProbSum[it] / t.ageN).toFloat() }
+            ageProbs = probs
+            ageIdx = probs.indices.maxBy { probs[it] }
+            ageEstimatedOts++
+            if (t.isViewer) ageEstimatedViewers++
+            for (k in probs.indices) {
+                otsByAge[k] += probs[k].toDouble()
+                if (t.isViewer) viewersByAge[k] += probs[k].toDouble()
+            }
+        }
         return TrackSummary(
             trackId = t.id,
             startMs = t.firstSeenMs,
@@ -312,6 +351,9 @@ class AudienceTracker(
             gender = gender,
             maleProb = maleProb,
             genderSamples = t.genderN,
+            ageBand = Config.AGE_BANDS.getOrNull(ageIdx),
+            ageConfidence = ageProbs?.get(ageIdx),
+            ageProbs = ageProbs,
         )
     }
 }

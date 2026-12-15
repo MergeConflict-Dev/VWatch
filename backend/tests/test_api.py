@@ -43,8 +43,9 @@ def bag(client):
     return r.json()["api_key"]
 
 
-def track(track_id, start, viewer=False, facing=0, positive=False, session="s1", dur=3000, gender=None):
-    return {"gender": gender,
+def track(track_id, start, viewer=False, facing=0, positive=False, session="s1", dur=3000, gender=None,
+          age=None, age_probs=None):
+    return {"gender": gender, "age_band": age, "age_probs": age_probs,
         "session_id": session, "track_id": track_id, "start_ms": start, "end_ms": start + dur,
         "facing_ms": facing, "is_viewer": viewer, "positive_reaction": positive,
         "min_distance_m": 1.2, "max_distance_m": 4.0, "mean_abs_yaw": 12.5, "mean_sharpness": 150.0, "lens": "wide",
@@ -134,6 +135,9 @@ def test_same_track_id_in_new_session_is_a_new_person(client, bag):
     {"facing_ms": 60_000},                      # facing longer than the track
     {"track_id": -1},
     {"gender": "other"},                        # only male, female or null
+    {"age_band": "25"},                         # only the five bands or null
+    {"age_probs": [0.5, 0.5, 0.5, 0, 0]},       # must add up to 1
+    {"age_probs": [1, 0, 0, 0]},                # one per band
 ])
 def test_invalid_tracks_are_rejected(client, bag, bad):
     t = track(1, DAY0) | bad
@@ -293,3 +297,26 @@ def test_old_database_gains_gender_column(tmp_path):
         create_app(settings)  # a second start finds the column already there
         s = stats(c, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)
         assert (s["ots"], s["male_ots"], s["female_ots"]) == (1, 0, 0)
+        assert sum(s["ots_by_age"].values()) == 0
+
+
+# ------------------------------------------------------------------ age bands
+
+def test_age_mix_adds_up_probabilities(client, bag):
+    tracks = [
+        track(1, DAY0, viewer=True, facing=2000, age="20_29", age_probs=[0.1, 0.6, 0.3, 0, 0]),
+        track(2, DAY0 + 1000, age="30_39", age_probs=[0, 0.4, 0.6, 0, 0]),
+        track(3, DAY0 + 2000, viewer=True, facing=1500, age="50_plus", age_probs=[0, 0, 0, 0.2, 0.8]),
+        track(4, DAY0 + 3000, viewer=True, facing=1500),  # not estimated
+    ]
+    assert client.post("/v1/ingest", json={"tracks": tracks}, headers=auth(bag)).status_code == 200
+    s = stats(client, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)
+    assert list(s["ots_by_age"]) == ["under_20", "20_29", "30_39", "40_49", "50_plus"]
+    assert s["ots_by_age"] == {"under_20": 0.1, "20_29": 1.0, "30_39": 0.9, "40_49": 0.2, "50_plus": 0.8}
+    assert s["viewers_by_age"] == {"under_20": 0.1, "20_29": 0.6, "30_39": 0.3, "40_49": 0.2, "50_plus": 0.8}
+    assert (s["age_estimated_ots"], s["age_estimated_viewers"]) == (3, 2)
+
+
+def test_empty_period_has_every_age_band(client):
+    s = stats(client, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)
+    assert s["viewers_by_age"] == {b: 0 for b in ["under_20", "20_29", "30_39", "40_49", "50_plus"]}
