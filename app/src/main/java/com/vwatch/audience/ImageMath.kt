@@ -10,7 +10,74 @@ interface LumaSource {
     fun at(x: Int, y: Int): Int
 }
 
+/** Read access to a YUV 4:2:0 camera frame (chroma at half resolution). */
+interface YuvSource : LumaSource {
+    /** Chroma U and V for the pixel at full-resolution [x], [y]. */
+    fun u(x: Int, y: Int): Int
+    fun v(x: Int, y: Int): Int
+}
+
 object ImageMath {
+
+    /**
+     * Cuts a square around a face out of the camera frame as an RGB image for the
+     * gender model: [size] x [size], channel-first (all R, then G, then B), values 0..1.
+     *
+     * [cx], [cy], [side] are in the upright image (what ML Kit reports); the square
+     * is sampled from the un-rotated buffer, so the result is upright. Pixels outside
+     * the frame repeat the nearest edge. Luma is sampled bilinearly, chroma nearest.
+     */
+    fun cropRgb(
+        src: YuvSource, cx: Float, cy: Float, side: Float, rotation: Int, size: Int,
+        out: FloatArray = FloatArray(3 * size * size),
+    ): FloatArray {
+        require(out.size >= 3 * size * size)
+        val rot = ((rotation % 360) + 360) % 360
+        val bw = src.width
+        val bh = src.height
+        val plane = size * size
+        val step = side / size
+        val u0 = cx - side / 2f
+        val v0 = cy - side / 2f
+        for (j in 0 until size) {
+            val v = v0 + (j + 0.5f) * step
+            for (i in 0 until size) {
+                val u = u0 + (i + 0.5f) * step
+                // upright (u, v) -> buffer (x, y), continuous pixel coordinates
+                val x: Float
+                val y: Float
+                when (rot) {
+                    90 -> { x = v; y = bh - u }
+                    180 -> { x = bw - u; y = bh - v }
+                    270 -> { x = bw - v; y = u }
+                    else -> { x = u; y = v }
+                }
+                val fx = (x - 0.5f).coerceIn(0f, (bw - 1).toFloat())
+                val fy = (y - 0.5f).coerceIn(0f, (bh - 1).toFloat())
+                val x0 = fx.toInt()
+                val y0 = fy.toInt()
+                val x1 = min(x0 + 1, bw - 1)
+                val y1 = min(y0 + 1, bh - 1)
+                val ax = fx - x0
+                val ay = fy - y0
+                val lum = (src.at(x0, y0) * (1 - ax) + src.at(x1, y0) * ax) * (1 - ay) +
+                    (src.at(x0, y1) * (1 - ax) + src.at(x1, y1) * ax) * ay
+                val xn = (fx + 0.5f).toInt().coerceAtMost(bw - 1)
+                val yn = (fy + 0.5f).toInt().coerceAtMost(bh - 1)
+                val cu = src.u(xn, yn) - 128f
+                val cv = src.v(xn, yn) - 128f
+                // BT.601 full range, as camera YUV_420_888 frames use
+                val r = lum + 1.402f * cv
+                val g = lum - 0.344136f * cu - 0.714136f * cv
+                val b = lum + 1.772f * cu
+                val k = j * size + i
+                out[k] = (r / 255f).coerceIn(0f, 1f)
+                out[plane + k] = (g / 255f).coerceIn(0f, 1f)
+                out[2 * plane + k] = (b / 255f).coerceIn(0f, 1f)
+            }
+        }
+        return out
+    }
 
     /**
      * Maps a rectangle from the upright image (what ML Kit reports) back to the

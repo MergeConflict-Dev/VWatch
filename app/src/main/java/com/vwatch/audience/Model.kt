@@ -19,6 +19,8 @@ data class FaceObs(
     val smile: Float?,
     /** Variance of the Laplacian on the face's luma. Higher = sharper; low values mean motion blur. */
     val sharpness: Double,
+    /** P(perceived male) from the on-phone model, or null when the face was not classified this frame. */
+    val maleProb: Float? = null,
 ) {
     val width: Float get() = right - left
     val height: Float get() = bottom - top

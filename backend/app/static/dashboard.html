@@ -17,6 +17,8 @@
   --wash:           rgba(11,11,11,0.04);
   --series-1:       #257de0;   /* viewers */
   --series-2:       #f47230;   /* opportunities to see */
+  --series-3:       #00b894;   /* male (own chart, so blue/orange keep their meaning) */
+  --series-4:       #f2a600;   /* female */
   --good:           #0aac23;
   --warning:        #fbb315;
   --critical:       #dc3c3d;
@@ -35,6 +37,8 @@
     --wash:           rgba(255,255,255,0.05);
     --series-1:       #338ced;
     --series-2:       #e76624;
+    --series-3:       #00a888;
+    --series-4:       #d28e05;
     --focus:          #338ced;
   }
 }
@@ -42,7 +46,7 @@
   color-scheme: dark;
   --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
   --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
-  --series-1: #338ced; --series-2: #e76624; --focus: #338ced;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --focus: #338ced;
 }
 
 * { box-sizing: border-box; }
@@ -102,6 +106,17 @@ button:focus-visible, select:focus-visible, input:focus-visible, svg:focus-visib
 .tooltip .row { display: flex; align-items: center; gap: 8px; }
 .tooltip .row strong { font-size: 14px; min-width: 44px; }
 .tooltip .key { width: 12px; height: 2px; border-radius: 1px; display: inline-block; }
+.gender { margin-bottom: 12px; position: relative; }
+.gbar { display: flex; gap: 2px; height: 14px; margin: 14px 0 12px; }
+.gbar > div { min-width: 4px; height: 100%; outline-offset: 2px; }
+.gbar > div:first-child { border-radius: 4px 0 0 4px; }
+.gbar > div:last-child { border-radius: 0 4px 4px 0; }
+.gbar > div:only-child { border-radius: 4px; }
+.gstats { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: baseline; }
+.gstats .item { display: flex; align-items: baseline; gap: 8px; }
+.gstats .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; align-self: center; }
+.gstats strong { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.small { font-size: 12px; }
 .empty { padding: 48px 0; text-align: center; color: var(--text-secondary); }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -172,6 +187,19 @@ tr:last-child td { border-bottom: 0; }
         <div class="note">Viewers who smiled</div></div>
     </div>
 
+    <section class="card gender" aria-labelledby="g-title">
+      <div class="chart-head">
+        <div>
+          <h2 id="g-title">Viewers by gender</h2>
+          <div class="muted small">Estimated on the phone from clear, front-facing faces. Side-on, small or blurred faces are not estimated.</div>
+        </div>
+      </div>
+      <div class="gbar" id="g-bar" role="img"></div>
+      <div class="gstats" id="g-stats"></div>
+      <div class="muted small" id="g-ots" style="margin-top:8px"></div>
+      <div class="tooltip" id="g-tip" role="status"></div>
+    </section>
+
     <figure class="card" style="margin:0">
       <div class="chart-head">
         <div>
@@ -191,7 +219,7 @@ tr:last-child td { border-bottom: 0; }
       <div id="chart-help" class="muted small">Hover or use the arrow keys for exact values.</div>
       <div class="table-scroll hidden" id="chart-table-wrap">
         <table id="chart-table">
-          <thead><tr><th>Time</th><th class="num">Opportunities to see</th><th class="num">Viewers</th><th class="num">Positive reactions</th></tr></thead>
+          <thead><tr><th>Time</th><th class="num">Opportunities to see</th><th class="num">Viewers</th><th class="num">Male viewers</th><th class="num">Female viewers</th><th class="num">Positive reactions</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -326,10 +354,48 @@ function render() {
   $("k-pos").textContent = fmtCount(s.positive_reactions);
   const per = { "15m": "per 15 minutes", "1h": "per hour", "1d": "per day" }[bucket];
   $("chart-title").textContent = `Viewers and opportunities to see, ${per}`;
+  renderGender(s);
   renderBagFilter(bags);
   renderChart(series.buckets, bucket);
   renderChartTable(series.buckets, bucket);
   renderBags(bags);
+}
+
+function renderGender(s) {
+  const male = s.male_viewers ?? 0, female = s.female_viewers ?? 0;
+  const unknown = Math.max(0, s.viewers - male - female);
+  const pct = (n) => (s.viewers ? `${Math.round((n / s.viewers) * 100)}%` : "–");
+  const parts = [
+    { name: "Male", n: male, color: "var(--series-3)" },
+    { name: "Female", n: female, color: "var(--series-4)" },
+    { name: "Not estimated", n: unknown, color: "var(--axis)" },
+  ];
+  const bar = $("g-bar"), tip = $("g-tip");
+  const hide = () => { tip.style.display = "none"; };
+  bar.replaceChildren(...parts.filter((p) => p.n > 0).map((p) => {
+    const seg = el("div", { tabindex: "0", style: `flex:${p.n} 1 0;background:${p.color}`, "aria-label": `${p.name}: ${fmtCount(p.n)}, ${pct(p.n)} of viewers` });
+    const show = () => {
+      tip.replaceChildren(tipRow(p.n, p.name, p.color), el("div", { class: "when", style: "margin:4px 0 0" }, `${pct(p.n)} of viewers`));
+      tip.style.display = "block";
+      const card = bar.parentElement.getBoundingClientRect(), r = seg.getBoundingClientRect();
+      tip.style.left = `${Math.min(r.left - card.left + r.width / 2, card.width - tip.offsetWidth - 8)}px`;
+      tip.style.top = `${r.bottom - card.top + 6}px`;
+    };
+    seg.onmouseenter = show; seg.onfocus = show; seg.onmouseleave = hide; seg.onblur = hide;
+    return seg;
+  }));
+  bar.classList.toggle("hidden", s.viewers === 0);
+  bar.setAttribute("aria-label", `Viewers by gender: male ${male}, female ${female}, not estimated ${unknown}`);
+  $("g-stats").replaceChildren(...(s.viewers === 0
+    ? [el("span", { class: "muted" }, "No viewers in this period.")]
+    : parts.map((p) => el("span", { class: "item" },
+        el("span", { class: "sw", style: `background:${p.color}` }),
+        el("span", { class: "muted" }, p.name),
+        el("strong", {}, fmtCount(p.n)),
+        el("span", { class: "muted" }, pct(p.n))))));
+  $("g-ots").textContent = s.ots
+    ? `Of all ${fmtCount(s.ots)} opportunities to see: male ${fmtCount(s.male_ots ?? 0)} · female ${fmtCount(s.female_ots ?? 0)}`
+    : "";
 }
 
 function renderBagFilter(bags) {
@@ -427,7 +493,8 @@ function renderChart(buckets, bucket) {
       el("div", { class: "when" }, fmtBucket(b.start_ms, bucket, true)),
       tipRow(b.viewers, "Viewers", "var(--series-1)"),
       tipRow(b.ots, "Opportunities to see", "var(--series-2)"),
-      el("div", { class: "when", style: "margin:4px 0 0" }, `${fmtCount(b.positive_reactions)} positive reactions`),
+      el("div", { class: "when", style: "margin:4px 0 0" }, `Male ${fmtCount(b.male_viewers)} · Female ${fmtCount(b.female_viewers)} viewers`),
+      el("div", { class: "when", style: "margin:0" }, `${fmtCount(b.positive_reactions)} positive reactions`),
     );
     tip.style.display = "block";
     const scale = $("chart-wrap").clientWidth / W;
@@ -472,6 +539,8 @@ function renderChartTable(buckets, bucket) {
     el("td", {}, fmtBucket(b.start_ms, bucket, true)),
     el("td", { class: "num" }, fmtCount(b.ots)),
     el("td", { class: "num" }, fmtCount(b.viewers)),
+    el("td", { class: "num" }, fmtCount(b.male_viewers)),
+    el("td", { class: "num" }, fmtCount(b.female_viewers)),
     el("td", { class: "num" }, fmtCount(b.positive_reactions)))));
 }
 

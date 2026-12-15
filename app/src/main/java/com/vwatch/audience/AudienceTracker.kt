@@ -19,6 +19,11 @@ import kotlin.math.hypot
  * ML Kit ID that appears where a recently lost face was, at a similar size, is
  * joined to that person instead of starting a new one ([reidMerges] counts these).
  *
+ * Gender: each person collects up to [genderSamples] readings of P(perceived male)
+ * from the on-phone model; when the track ends, the average decides male (at or
+ * above [maleAt]), female (at or below [femaleAt]) or unknown (too few readings,
+ * or the model was unsure). Totals count only people who counted as OTS.
+ *
  * Holds only numbers per track, never images. Not thread-safe:
  * call from one thread (the analysis thread).
  */
@@ -32,6 +37,10 @@ class AudienceTracker(
     private val minHitRatio: Float = Config.MIN_HIT_RATIO,
     /** Faces with less detail than this (Laplacian variance) are phantoms on blank or dark scenes. */
     private val minSharpness: Double = Config.MIN_FACE_SHARPNESS,
+    private val genderSamples: Int = Config.GENDER_SAMPLES_PER_TRACK,
+    private val genderMinSamples: Int = Config.GENDER_MIN_SAMPLES,
+    private val maleAt: Float = Config.GENDER_MALE_AT,
+    private val femaleAt: Float = Config.GENDER_FEMALE_AT,
     private val smileThreshold: Float = Config.SMILE_THRESHOLD,
     /** How far a lost face may move before reappearing, in face widths. */
     private val reidMaxShift: Float = Config.REID_MAX_SHIFT_FACES,
@@ -42,6 +51,8 @@ class AudienceTracker(
 ) {
     private class Track(val id: Int, var mlKitId: Int, val firstSeenMs: Long, val firstFrame: Long) {
         var isOts = false
+        var maleProbSum = 0.0
+        var genderN = 0
         var lastSeenMs = firstSeenMs
         /** Last box, as fractions of the image's longer side. */
         var cx = 0f
@@ -82,6 +93,11 @@ class AudienceTracker(
         val maxSmileWhileFacing: Float,
         val meanSharpness: Double,
         val maxSharpness: Double,
+        /** "male", "female", or null when unknown. */
+        val gender: String? = null,
+        /** Average P(perceived male) over the readings, or null with none. */
+        val maleProb: Float? = null,
+        val genderSamples: Int = 0,
     ) {
         val durationMs: Long get() = endMs - startMs
     }
@@ -106,12 +122,26 @@ class AudienceTracker(
     var untrackedDetections = 0L; private set
     var facesNow = 0; private set
     var facingNow = 0; private set
+    var maleOts = 0; private set
+    var femaleOts = 0; private set
+    var maleViewers = 0; private set
+    var femaleViewers = 0; private set
+
     /** Detections ignored because the box held almost no detail (phantoms on blank scenes). */
     var blankRejected = 0L; private set
     /** Times a new ML Kit ID was recognised as a person already being tracked. */
     var reidMerges = 0; private set
 
     fun isFacing(f: FaceObs): Boolean = abs(f.yaw) <= yawLimit && abs(f.pitch) <= pitchLimit
+
+    /**
+     * Whether the face with this ML Kit ID should be classified this frame: a face
+     * not yet tracked (it may be new), or a person with fewer than [genderSamples] readings.
+     */
+    fun wantsGender(mlKitId: Int): Boolean {
+        val t = byMlKitId[mlKitId] ?: return true
+        return t.genderN < genderSamples
+    }
 
     /** Person number and viewer state of each open track, keyed by its current ML Kit ID. */
     fun labels(): Map<Int, Label> = byMlKitId.mapValues { (_, t) -> Label(t.id, t.isViewer) }
@@ -135,6 +165,12 @@ class AudienceTracker(
             val t = byMlKitId[id] ?: Track(nextPersonId++, id, now, frameNo).also {
                 active[it.id] = it
                 byMlKitId[id] = it
+            }
+            f.maleProb?.let { p ->
+                if (t.genderN < genderSamples && p in 0f..1f) {
+                    t.maleProbSum += p
+                    t.genderN++
+                }
             }
             t.cx = (f.left + f.right) / 2f / longSide
             t.cy = (f.top + f.bottom) / 2f / longSide
@@ -245,6 +281,17 @@ class AudienceTracker(
             flickerTotal++
             return null
         }
+        val maleProb = if (t.genderN > 0) (t.maleProbSum / t.genderN).toFloat() else null
+        val gender = when {
+            maleProb == null || t.genderN < genderMinSamples -> null
+            maleProb >= maleAt -> "male"
+            maleProb <= femaleAt -> "female"
+            else -> null
+        }
+        when (gender) {
+            "male" -> { maleOts++; if (t.isViewer) maleViewers++ }
+            "female" -> { femaleOts++; if (t.isViewer) femaleViewers++ }
+        }
         return TrackSummary(
             trackId = t.id,
             startMs = t.firstSeenMs,
@@ -262,6 +309,9 @@ class AudienceTracker(
             maxSmileWhileFacing = t.maxSmile,
             meanSharpness = t.sumSharpness / t.frames,
             maxSharpness = t.maxSharpness,
+            gender = gender,
+            maleProb = maleProb,
+            genderSamples = t.genderN,
         )
     }
 }

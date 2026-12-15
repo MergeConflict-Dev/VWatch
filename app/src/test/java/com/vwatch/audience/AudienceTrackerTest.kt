@@ -2,6 +2,7 @@ package com.vwatch.audience
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,8 +12,10 @@ class AudienceTrackerTest {
         FaceObs(id, 100f, 100f, 100f + width, 100f + width, yaw, pitch, 0f, smile, 50.0)
 
     /** A face whose top-left corner is at [x], [y] (image 480 x 640). */
-    private fun faceAt(id: Int, x: Float, y: Float = 100f, width: Float = 64f, yaw: Float = 0f, sharp: Double = 50.0) =
-        FaceObs(id, x, y, x + width, y + width, yaw, 0f, 0f, 0.1f, sharp)
+    private fun faceAt(
+        id: Int, x: Float, y: Float = 100f, width: Float = 64f, yaw: Float = 0f, sharp: Double = 50.0,
+        male: Float? = null,
+    ) = FaceObs(id, x, y, x + width, y + width, yaw, 0f, 0f, 0.1f, sharp, male)
 
     private fun frame(t: Long, vararg faces: FaceObs) =
         FrameResult(t, 480, 640, 90, faces.toList(), 20, 120.0)
@@ -266,5 +269,74 @@ class AudienceTrackerTest {
         assertEquals(0, tr.otsTotal)
         assertEquals(0, tr.facesNow)
         assertTrue(tr.blankRejected > 0)
+    }
+
+    // ---- male / female ----
+
+    @Test
+    fun confidentReadingsGiveAGender() {
+        val tr = AudienceTracker()
+        tr.feed(0, 1500) { faceAt(1, 100f, male = 0.9f) }
+        val s = tr.finishAll().single()
+        assertEquals("male", s.gender)
+        assertEquals(Config.GENDER_SAMPLES_PER_TRACK, s.genderSamples)
+        assertEquals(1, tr.maleOts)
+        assertEquals(1, tr.maleViewers)
+        assertEquals(0, tr.femaleOts)
+    }
+
+    @Test
+    fun femaleReadings() {
+        val tr = AudienceTracker()
+        tr.feed(0, 600) { faceAt(1, 100f, male = 0.1f) }
+        assertEquals("female", tr.finishAll().single().gender)
+        assertEquals(1, tr.femaleOts)
+        assertEquals(0, tr.femaleViewers) // 0.6 s: OTS but not a viewer
+    }
+
+    @Test
+    fun unsureOrTooFewReadingsStayUnknown() {
+        val unsure = AudienceTracker()
+        unsure.feed(0, 1500) { faceAt(1, 100f, male = 0.5f) }
+        assertNull(unsure.finishAll().single().gender)
+
+        val one = AudienceTracker()
+        one.feed(0, 1500) { t -> faceAt(1, 100f, male = if (t == 0L) 0.95f else null) }
+        val s = one.finishAll().single()
+        assertNull("one reading is not enough", s.gender)
+        assertEquals(1, s.genderSamples)
+        assertEquals(0, one.maleOts + one.femaleOts)
+    }
+
+    @Test
+    fun stopsAskingForReadingsOnceItHasEnough() {
+        val tr = AudienceTracker()
+        assertTrue("unknown face", tr.wantsGender(1))
+        var t = 0L
+        repeat(Config.GENDER_SAMPLES_PER_TRACK) {
+            tr.update(frame(t, faceAt(1, 100f, male = 0.8f)))
+            t += 66
+        }
+        assertFalse(tr.wantsGender(1))
+        tr.update(frame(t, faceAt(1, 100f, male = 0.1f))) // extra readings are ignored
+        assertEquals("male", tr.finishAll().single().gender)
+    }
+
+    @Test
+    fun readingsCarryOverWhenTheIdChanges() {
+        val tr = AudienceTracker()
+        tr.feed(0, 200) { faceAt(1, 100f, male = 0.2f) }
+        tr.feed(266, 600) { faceAt(2, 102f, male = 0.2f) }
+        val s = tr.finishAll().single()
+        assertEquals("female", s.gender)
+        assertTrue(s.genderSamples >= 4)
+    }
+
+    @Test
+    fun flickerTracksAreNotGendered() {
+        val tr = AudienceTracker()
+        tr.update(frame(0, faceAt(1, 100f, male = 0.9f)))
+        tr.finishAll()
+        assertEquals(0, tr.maleOts)
     }
 }

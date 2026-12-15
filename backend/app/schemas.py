@@ -1,5 +1,6 @@
 """Request and response bodies. Field names match the Android app's CSV columns."""
 import time
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -30,6 +31,8 @@ class TrackIn(BaseModel):
     mean_abs_yaw: float | None = Field(default=None, ge=0, le=180)
     mean_sharpness: float | None = Field(default=None, ge=0)
     lens: str | None = Field(default=None, max_length=16)
+    # The phone's male/female estimate; None when it could not tell.
+    gender: Literal["male", "female"] | None = None
 
     _times = field_validator("start_ms", "end_ms")(_check_time)
 
@@ -101,6 +104,11 @@ class SummaryOut(BaseModel):
     positive_reactions: int
     avg_attention_s: float | None
     bags_reporting: int
+    # Estimated on the phone; people it could not estimate are in neither count.
+    male_ots: int = 0
+    female_ots: int = 0
+    male_viewers: int = 0
+    female_viewers: int = 0
 
 
 class BucketOut(BaseModel):
@@ -108,6 +116,8 @@ class BucketOut(BaseModel):
     ots: int
     viewers: int
     positive_reactions: int
+    male_viewers: int = 0
+    female_viewers: int = 0
 
 
 class TimeseriesOut(BaseModel):

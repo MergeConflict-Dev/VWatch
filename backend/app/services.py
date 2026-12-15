@@ -100,6 +100,14 @@ def ingest(db: Session, device: Device, body: schemas.IngestIn) -> schemas.Inges
 
 _viewer = case((TrackEvent.is_viewer, 1), else_=0)
 _positive = case((TrackEvent.positive_reaction, 1), else_=0)
+_male = case((TrackEvent.gender == "male", 1), else_=0)
+_female = case((TrackEvent.gender == "female", 1), else_=0)
+_male_viewer = case(((TrackEvent.gender == "male") & TrackEvent.is_viewer, 1), else_=0)
+_female_viewer = case(((TrackEvent.gender == "female") & TrackEvent.is_viewer, 1), else_=0)
+
+
+def _sum(expr):
+    return func.coalesce(func.sum(expr), 0)
 
 
 def _where(from_ms: int, to_ms: int, device_id: str | None):
@@ -110,13 +118,17 @@ def _where(from_ms: int, to_ms: int, device_id: str | None):
 
 
 def summary(db: Session, from_ms: int, to_ms: int, device_id: str | None = None) -> schemas.SummaryOut:
-    ots, viewers, positive, avg_facing, bags = db.execute(
+    ots, viewers, positive, avg_facing, bags, m_ots, f_ots, m_view, f_view = db.execute(
         select(
             func.count(),
-            func.coalesce(func.sum(_viewer), 0),
-            func.coalesce(func.sum(_positive), 0),
+            _sum(_viewer),
+            _sum(_positive),
             func.avg(case((TrackEvent.is_viewer, TrackEvent.facing_ms))),
             func.count(distinct(TrackEvent.device_id)),
+            _sum(_male),
+            _sum(_female),
+            _sum(_male_viewer),
+            _sum(_female_viewer),
         ).where(*_where(from_ms, to_ms, device_id))
     ).one()
     ots, viewers = int(ots), int(viewers)
@@ -129,6 +141,10 @@ def summary(db: Session, from_ms: int, to_ms: int, device_id: str | None = None)
         positive_reactions=int(positive),
         avg_attention_s=round(float(avg_facing) / 1000, 2) if avg_facing is not None else None,
         bags_reporting=int(bags),
+        male_ots=int(m_ots),
+        female_ots=int(f_ots),
+        male_viewers=int(m_view),
+        female_viewers=int(f_view),
     )
 
 
@@ -149,19 +165,19 @@ def timeseries(
 
     key = ((TrackEvent.start_ms + offset) // size) * size - offset
     rows = db.execute(
-        select(key.label("b"), func.count(), func.coalesce(func.sum(_viewer), 0), func.coalesce(func.sum(_positive), 0))
+        select(key.label("b"), func.count(), _sum(_viewer), _sum(_positive), _sum(_male_viewer), _sum(_female_viewer))
         .where(*_where(from_ms, to_ms, device_id))
         .group_by("b")
     ).all()
-    by_start = {int(b): (int(o), int(v), int(p)) for b, o, v, p in rows}
+    by_start = {int(r[0]): tuple(int(v) for v in r[1:]) for r in rows}
+    empty = (0, 0, 0, 0, 0)
     return schemas.TimeseriesOut(
         from_ms=from_ms,
         to_ms=to_ms,
         bucket=bucket,
         buckets=[
-            schemas.BucketOut(start_ms=s, ots=by_start.get(s, (0, 0, 0))[0],
-                              viewers=by_start.get(s, (0, 0, 0))[1],
-                              positive_reactions=by_start.get(s, (0, 0, 0))[2])
+            schemas.BucketOut(start_ms=s, **dict(zip(
+                ("ots", "viewers", "positive_reactions", "male_viewers", "female_viewers"), by_start.get(s, empty))))
             for s in starts
         ],
     )

@@ -55,6 +55,9 @@ class TrackEvent(Base):
     mean_abs_yaw: Mapped[float | None] = mapped_column(Float, nullable=True)
     mean_sharpness: Mapped[float | None] = mapped_column(Float, nullable=True)
     lens: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # "male", "female", or None when the phone could not estimate it (face too small,
+    # side-on or blurred). An estimate from a model, never stored with any face data.
+    gender: Mapped[str | None] = mapped_column(String(8), nullable=True)
     received_ms: Mapped[int] = mapped_column(BigInteger)
 
 

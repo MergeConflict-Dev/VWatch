@@ -124,7 +124,7 @@ Content-Type: application/json
      "start_ms": 1797150000000, "end_ms": 1797150003200, "facing_ms": 1800,
      "is_viewer": true, "positive_reaction": false,
      "min_distance_m": 1.4, "max_distance_m": 4.2, "mean_abs_yaw": 11.5,
-     "mean_sharpness": 182.0, "lens": "wide"}
+     "mean_sharpness": 182.0, "lens": "wide", "gender": "female"}
   ],
   "health": [
     {"session_id": "20261214_101500", "time_ms": 1797150010000, "battery_pct": 81, "charging": false,
@@ -135,6 +135,7 @@ Content-Type: application/json
 ```
 
 - **Fields** match the columns of the app's `tracks.csv` and `health.csv`. Times are epoch milliseconds.
+- **`gender`** is `"male"`, `"female"` or `null` (the phone could not estimate it). Older app versions leave it out, which counts as `null`.
 - **Retries are safe.** A track is identified by bag + `session_id` + `track_id`, and a health sample by bag + `time_ms`. Re-sent rows are skipped, so the app should keep a batch until it gets a 200.
 - **Response:** `{"accepted_tracks", "duplicate_tracks", "accepted_health"}`.
 - **Limits:** up to 5,000 tracks and 2,000 health samples per request.
@@ -146,7 +147,7 @@ All three need the read or admin token. Times are epoch milliseconds.
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /v1/stats/summary?from_ms&to_ms[&device_id]` | OTS, viewers, view rate, positive reactions, average attention, bags reporting |
+| `GET /v1/stats/summary?from_ms&to_ms[&device_id]` | OTS, viewers, view rate, positive reactions, average attention, bags reporting, and male/female OTS and viewers |
 | `GET /v1/stats/timeseries?from_ms&to_ms&bucket=15m\|1h\|1d&tz_offset_min=330[&device_id]` | Counts per bucket, aligned to local time (IST by default), empty buckets included |
 | `GET /v1/stats/bags?from_ms&to_ms` | Each bag's online status, battery, temperature, heat state, frame rate and counts |
 
@@ -180,5 +181,5 @@ The suite covers:
 
 ## Not done yet
 
-- **Schema migrations:** tables are created on start. Add Alembic before the first schema change that has real data behind it.
+- **Schema migrations:** tables are created on start, and columns added since the first release (listed in `ADDED_COLUMNS` in [app/db.py](app/db.py)) are added to an existing database on start. Move to Alembic once changes go beyond adding nullable columns.
 - **Client-specific dashboards and per-client tokens:** for later, when there are clients.

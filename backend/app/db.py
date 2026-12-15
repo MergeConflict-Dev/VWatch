@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -12,6 +12,23 @@ class Base(DeclarativeBase):
 def make_engine(url: str) -> Engine:
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     return create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+
+
+# Columns added after the first release. create_all() makes new tables but never
+# alters existing ones, so these are added here. Each entry: table, column, SQL type.
+ADDED_COLUMNS = [
+    ("track_events", "gender", "VARCHAR(8)"),
+]
+
+
+def create_schema(engine: Engine) -> None:
+    """Create missing tables, then add columns that older databases lack. Safe to run every start."""
+    Base.metadata.create_all(engine)
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, column, sql_type in ADDED_COLUMNS:
+            if column not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:

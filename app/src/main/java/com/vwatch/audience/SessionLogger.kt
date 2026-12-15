@@ -30,7 +30,7 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
         tracks.write(
             "session_id,track_id,start_time,start_ms,end_ms,duration_ms,frames,facing_frames,facing_ms," +
                 "is_viewer,positive_reaction,max_face_px,min_distance_m,max_distance_m,mean_abs_yaw,min_abs_yaw," +
-                "max_smile_facing,mean_sharpness,max_sharpness,lens\n"
+                "max_smile_facing,mean_sharpness,max_sharpness,lens,gender,male_prob,gender_samples\n"
         )
         health.write(
             "session_id,time,time_ms,battery_pct,charging,battery_temp_c,thermal_status,thermal_headroom," +
@@ -50,6 +50,7 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
                 fmt(t.maxFacePx), t.minDistanceM?.let { fmt(it) } ?: "", t.maxDistanceM?.let { fmt(it) } ?: "",
                 fmt(t.meanAbsYaw), fmt(t.minAbsYaw),
                 fmt(t.maxSmileWhileFacing), fmt(t.meanSharpness), fmt(t.maxSharpness), lens,
+                t.gender ?: "", t.maleProb?.let { fmt(it) } ?: "", t.genderSamples,
             ).joinToString(",") + "\n"
         )
         tracks.flush()
@@ -131,6 +132,10 @@ class SessionStats(private val startMs: Long, private val startHealth: DeviceHea
             appendLine("viewers_total=${t.viewersTotal}")
             appendLine("view_rate_pct=${f(viewRate)}")
             appendLine("positive_reactions=${t.positiveTotal}")
+            appendLine("male_ots=${t.maleOts}")
+            appendLine("female_ots=${t.femaleOts}")
+            appendLine("male_viewers=${t.maleViewers}")
+            appendLine("female_viewers=${t.femaleViewers}")
             appendLine("flicker_tracks_ignored=${t.flickerTotal}")
             appendLine("untracked_detections=${t.untrackedDetections}")
             appendLine("id_changes_merged=${t.reidMerges}")

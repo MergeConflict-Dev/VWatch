@@ -73,6 +73,13 @@ def analyze(session: Path):
     positive = sum(1 for t in tracks if t["positive_reaction"] == "true")
     rate = 100 * viewers / ots if ots else 0
     print(f"Audience   OTS {ots} | viewers {viewers} ({rate:.0f}%) | positive reactions {positive}")
+    if tracks and "gender" in tracks[0]:
+        def count(g, viewer_only=False):
+            return sum(1 for t in tracks if t["gender"] == g and (not viewer_only or t["is_viewer"] == "true"))
+        unknown = ots - count("male") - count("female")
+        print(f"Gender     OTS male {count('male')} | female {count('female')} | not estimated {unknown}"
+              f" ({100 * unknown / ots:.0f}%)")
+        print(f"           viewers male {count('male', True)} | female {count('female', True)}")
 
     by_hour = Counter()
     by_hour_v = Counter()

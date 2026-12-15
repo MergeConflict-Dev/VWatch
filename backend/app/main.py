@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import schemas, services
 from .config import Settings, load_settings, validate
-from .db import Base, make_engine, make_session_factory, session_scope
+from .db import create_schema, make_engine, make_session_factory, session_scope
 from .models import Device
 from .security import key_matches, split_device_key, token_matches
 
@@ -24,7 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     validate(settings)
     engine = make_engine(settings.database_url)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     factory = make_session_factory(engine)
 
     app = FastAPI(title="VWatch", version="0.1.0", docs_url="/docs", redoc_url=None)

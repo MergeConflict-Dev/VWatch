@@ -31,6 +31,7 @@ object UploadFormat {
             "mean_abs_yaw" to t.meanAbsYaw.coerceIn(0f, 180f),
             "mean_sharpness" to t.meanSharpness.coerceAtLeast(0.0),
             "lens" to lens.take(16),
+            "gender" to t.gender?.takeIf { it == "male" || it == "female" },
         )
     }
 

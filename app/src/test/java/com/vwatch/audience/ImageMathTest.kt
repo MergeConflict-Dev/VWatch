@@ -88,4 +88,56 @@ class ImageMathTest {
         val g = Grid(64, 48) { _, _ -> 77 }
         assertEquals(77.0, ImageMath.meanLuma(g), 1e-9)
     }
+
+    // ---- face crop for the gender model ----
+
+    /** Luma = x (a left-to-right ramp); chroma neutral unless given. */
+    private class Yuv(
+        override val width: Int, override val height: Int,
+        val y: (Int, Int) -> Int, val cu: Int = 128, val cv: Int = 128,
+    ) : YuvSource {
+        override fun at(x: Int, y: Int) = this.y(x, y)
+        override fun u(x: Int, y: Int) = cu
+        override fun v(x: Int, y: Int) = cv
+    }
+
+    @Test
+    fun grayFrameGivesEqualChannels() {
+        val src = Yuv(64, 48, { _, _ -> 128 })
+        val out = ImageMath.cropRgb(src, 32f, 24f, 20f, 0, 8)
+        for (k in 0 until 64) {
+            assertEquals(128f / 255f, out[k], 1e-3f)
+            assertEquals(out[k], out[64 + k], 1e-3f)
+            assertEquals(out[k], out[128 + k], 1e-3f)
+        }
+    }
+
+    @Test
+    fun redChromaMakesRedPixels() {
+        val src = Yuv(64, 48, { _, _ -> 100 }, cu = 128, cv = 200)
+        val out = ImageMath.cropRgb(src, 32f, 24f, 20f, 0, 4)
+        assertTrue(out[0] > out[16] && out[0] > out[32]) // R > G and R > B
+    }
+
+    @Test
+    fun cropFollowsRotation() {
+        // Buffer 640x480 with luma rising along buffer x. Rotated 90 for upright,
+        // upright y runs along buffer x, so the crop must brighten top to bottom.
+        val src = Yuv(640, 480, { x, _ -> x * 255 / 639 })
+        val size = 8
+        val out = ImageMath.cropRgb(src, 240f, 320f, 200f, 90, size)
+        val top = out[0]
+        val bottom = out[(size - 1) * size]
+        val left = out[size / 2 * size]
+        val right = out[size / 2 * size + size - 1]
+        assertTrue("top $top < bottom $bottom", top < bottom - 0.2f)
+        assertEquals("no change left to right", left, right, 0.02f)
+    }
+
+    @Test
+    fun cropOutsideFrameRepeatsEdge() {
+        val src = Yuv(64, 48, { x, _ -> if (x < 32) 0 else 255 })
+        val out = ImageMath.cropRgb(src, 0f, 24f, 40f, 0, 4)
+        assertEquals(0f, out[0], 1e-3f) // left half of the crop is off-frame: repeats the dark edge
+    }
 }

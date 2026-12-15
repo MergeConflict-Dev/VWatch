@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var valOts: TextView
     private lateinit var valRate: TextView
     private lateinit var valSmiles: TextView
+    private lateinit var genderLine: TextView
     private lateinit var uploadPill: TextView
     private lateinit var phonePill: TextView
     private lateinit var diag: TextView
@@ -87,6 +88,8 @@ class MainActivity : ComponentActivity() {
     private var camera: Camera? = null
     private var analysis: ImageAnalysis? = null
     private var analyzer: FaceAnalyzer? = null
+    /** The on-phone gender model; null until loaded, or if it failed to load. Analysis thread only. */
+    private var genderModel: GenderClassifier? = null
     private var orientationListener: OrientationEventListener? = null
 
     // ---- Analysis-thread state (touch only from analysisExecutor) ----
@@ -123,6 +126,9 @@ class MainActivity : ComponentActivity() {
         val viewers: Int = 0,
         val positive: Int = 0,
         val idFixes: Int = 0,
+        val male: Int = 0,
+        val female: Int = 0,
+        val genderReady: Boolean = false,
         val fps: Double = 0.0,
         val inferMs: Double = 0.0,
         val luma: Double = 0.0,
@@ -156,6 +162,7 @@ class MainActivity : ComponentActivity() {
         valOts = findViewById(R.id.valOts)
         valRate = findViewById(R.id.valRate)
         valSmiles = findViewById(R.id.valSmiles)
+        genderLine = findViewById(R.id.genderLine)
         uploadPill = findViewById(R.id.uploadPill)
         phonePill = findViewById(R.id.phonePill)
         diag = findViewById(R.id.diag)
@@ -167,6 +174,10 @@ class MainActivity : ComponentActivity() {
         btnLens = findViewById(R.id.btnLens)
         health = DeviceHealth(this)
         calibK = loadCalibration()
+        analysisExecutor.execute {
+            genderModel = runCatching { GenderClassifier(this) }
+                .onFailure { Log.w(TAG, "Gender model not loaded", it) }.getOrNull()
+        }
         outbox = Outbox(File(filesDir, "outbox"))
         uploader = Uploader(outbox, ::uploadTarget)
         uploadExecutor.scheduleWithFixedDelay(
@@ -223,7 +234,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         main.removeCallbacks(uiTick)
         if (sessionActive) stopSession()
-        analysisExecutor.execute { analyzer?.close() }
+        analysisExecutor.execute { analyzer?.close(); genderModel?.close() }
         analysisExecutor.shutdown()
         uploadExecutor.shutdown()
         super.onDestroy()
@@ -259,7 +270,11 @@ class MainActivity : ComponentActivity() {
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setTargetRotation(analysisRotation)
             .build()
-        val fa = analyzer ?: FaceAnalyzer(analysisExecutor, ::onFrame).also { analyzer = it }
+        val fa = analyzer ?: FaceAnalyzer(
+            analysisExecutor, ::onFrame,
+            gender = { genderModel },
+            wantsGender = { id -> tracker.wantsGender(id) },
+        ).also { analyzer = it }
         a.setAnalyzer(analysisExecutor, fa)
         analysis = a
 
@@ -372,6 +387,9 @@ class MainActivity : ComponentActivity() {
             viewers = tracker.viewersTotal,
             positive = tracker.positiveTotal,
             idFixes = tracker.reidMerges,
+            male = tracker.maleOts,
+            female = tracker.femaleOts,
+            genderReady = genderModel != null,
             fps = fpsEma,
             inferMs = inferEma,
             luma = lumaEma,
@@ -463,6 +481,12 @@ class MainActivity : ComponentActivity() {
         valOts.text = l.ots.toString()
         valRate.text = if (l.ots > 0) "${100 * l.viewers / l.ots}%" else "–"
         valSmiles.text = l.positive.toString()
+        genderLine.text = if (!l.genderReady) "Male / female estimate unavailable" else {
+            val known = l.male + l.female
+            if (known == 0) "Male 0 · Female 0" else
+                String.format(Locale.US, "Male %d (%d%%) · Female %d (%d%%)",
+                    l.male, 100 * l.male / known, l.female, 100 * l.female / known)
+        }
 
         uploadPill.text = uploadText()
         tintDot(uploadPill, uploadColor())
@@ -483,9 +507,9 @@ class MainActivity : ComponentActivity() {
         btnLens.text = if (lensLabel == "wide") "Wide lens" else "Main lens"
         diag.text = String.format(
             Locale.US,
-            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f\n%s · %s · heat %s",
+            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f · %s\n%s · %s · heat %s",
             l.facesNow, l.facingNow, l.idFixes,
-            l.fps, l.inferMs, l.luma,
+            l.fps, l.inferMs, l.luma, genderModel?.let { "m/f ${it.inferenceMs} ms" } ?: "no m/f model",
             lens, if (calibK != null) "distance set" else "no distance cal.",
             DeviceHealth.thermalName(h.thermalStatus),
         )
@@ -494,8 +518,8 @@ class MainActivity : ComponentActivity() {
             bagSession.text = if (elapsed != null) "Recording  $elapsed" else "Not recording"
             bagViewers.text = l.viewers.toString()
             bagDetail.text = String.format(
-                Locale.US, "%d OTS · %d smiles\n%d%% battery%s\n%s",
-                l.ots, l.positive, h.batteryPct, temp, uploadText(),
+                Locale.US, "%d OTS · %d smiles\nMale %d · Female %d\n%d%% battery%s\n%s",
+                l.ots, l.positive, l.male, l.female, h.batteryPct, temp, uploadText(),
             )
         }
     }

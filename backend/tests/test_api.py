@@ -43,8 +43,8 @@ def bag(client):
     return r.json()["api_key"]
 
 
-def track(track_id, start, viewer=False, facing=0, positive=False, session="s1", dur=3000):
-    return {
+def track(track_id, start, viewer=False, facing=0, positive=False, session="s1", dur=3000, gender=None):
+    return {"gender": gender,
         "session_id": session, "track_id": track_id, "start_ms": start, "end_ms": start + dur,
         "facing_ms": facing, "is_viewer": viewer, "positive_reaction": positive,
         "min_distance_m": 1.2, "max_distance_m": 4.0, "mean_abs_yaw": 12.5, "mean_sharpness": 150.0, "lens": "wide",
@@ -133,6 +133,7 @@ def test_same_track_id_in_new_session_is_a_new_person(client, bag):
     {"start_ms": DAY0, "end_ms": DAY0 - 1},     # ends before it starts
     {"facing_ms": 60_000},                      # facing longer than the track
     {"track_id": -1},
+    {"gender": "other"},                        # only male, female or null
 ])
 def test_invalid_tracks_are_rejected(client, bag, bad):
     t = track(1, DAY0) | bad
@@ -248,3 +249,47 @@ def test_bucket_starts_align_partial_first_bucket():
 def test_dashboard_page_is_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "VWatch" in r.text
+
+
+# ------------------------------------------------------------------ male / female
+
+def test_gender_counts(client, bag):
+    tracks = [
+        track(1, DAY0, viewer=True, facing=2000, gender="male"),
+        track(2, DAY0 + 1000, gender="male"),
+        track(3, DAY0 + 2000, viewer=True, facing=1500, gender="female"),
+        track(4, DAY0 + 3000, viewer=True, facing=1500),            # not estimated
+        {k: v for k, v in track(5, DAY0 + 4000).items() if k != "gender"},  # older app: no field at all
+    ]
+    assert client.post("/v1/ingest", json={"tracks": tracks}, headers=auth(bag)).status_code == 200
+    s = stats(client, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)
+    assert (s["ots"], s["viewers"]) == (5, 3)
+    assert (s["male_ots"], s["female_ots"], s["male_viewers"], s["female_viewers"]) == (2, 1, 1, 1)
+    ts = stats(client, "timeseries", from_ms=DAY0, to_ms=DAY0 + HOUR, bucket="1h", tz_offset_min=330)
+    b = ts["buckets"][0]
+    assert (b["male_viewers"], b["female_viewers"]) == (1, 1)
+
+
+def test_old_database_gains_gender_column(tmp_path):
+    """A database made before the gender column existed is upgraded on start, keeping its rows."""
+    import sqlalchemy as sa
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    engine = make_engine(url)
+    with engine.begin() as conn:
+        conn.execute(sa.text(
+            "CREATE TABLE track_events (id INTEGER PRIMARY KEY, device_id VARCHAR(64), session_id VARCHAR(64), "
+            "track_id BIGINT, start_ms BIGINT, end_ms BIGINT, facing_ms INTEGER, is_viewer BOOLEAN, "
+            "positive_reaction BOOLEAN, min_distance_m FLOAT, max_distance_m FLOAT, mean_abs_yaw FLOAT, "
+            "mean_sharpness FLOAT, lens VARCHAR(16), received_ms BIGINT, "
+            "CONSTRAINT uq_track UNIQUE (device_id, session_id, track_id))"))
+        conn.execute(sa.text(
+            f"INSERT INTO track_events (device_id, session_id, track_id, start_ms, end_ms, facing_ms, is_viewer, "
+            f"positive_reaction, received_ms) VALUES ('bag-001', 's0', 1, {DAY0}, {DAY0 + 1000}, 0, 0, 0, {DAY0})"))
+    engine.dispose()
+
+    settings = Settings(database_url=url, admin_token=ADMIN, read_token=READ)
+    with TestClient(create_app(settings)) as c:
+        create_app(settings)  # a second start finds the column already there
+        s = stats(c, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)
+        assert (s["ots"], s["male_ots"], s["female_ots"]) == (1, 0, 0)

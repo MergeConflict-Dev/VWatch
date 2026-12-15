@@ -1,0 +1,8 @@
+# Plus torch and torchvision with CUDA, installed separately (see README.md).
+huggingface_hub
+pyarrow
+pillow
+numpy
+onnx
+onnxruntime
+onnxscript

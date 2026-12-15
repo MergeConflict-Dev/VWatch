@@ -58,6 +58,30 @@ object Config {
 
     const val DEFAULT_CALIBRATION_DISTANCE_M = 2.0f
 
+    // ---- Male/female estimate (GenderClassifier) ----
+
+    /** Faces narrower than this (pixels, in the analysis frame) are too small to classify. */
+    const val GENDER_MIN_FACE_PX = 40f
+
+    /** Faces turned or tilted more than this are not classified. */
+    const val GENDER_MAX_ANGLE_DEG = 25f
+
+    /** Faces blurrier than this (Laplacian variance) are not classified. */
+    const val GENDER_MIN_SHARPNESS = 8.0
+
+    /** Readings collected per person; their average decides. */
+    const val GENDER_SAMPLES_PER_TRACK = 5
+
+    /** At least this many readings before a person gets a male/female label. */
+    const val GENDER_MIN_SAMPLES = 2
+
+    /** Model runs per frame, to bound the cost on busy frames. */
+    const val GENDER_MAX_PER_FRAME = 2
+
+    /** Average P(male) at or above this = male; at or below [GENDER_FEMALE_AT] = female; between = unknown. */
+    const val GENDER_MALE_AT = 0.70f
+    const val GENDER_FEMALE_AT = 0.30f
+
     /** How often waiting records are sent to the server (also sent when a session stops). */
     const val UPLOAD_INTERVAL_S = 60L
 
