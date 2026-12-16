@@ -6,9 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.util.Range
 import android.util.Size
@@ -47,6 +49,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.atan
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -56,7 +59,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Phase 0 field-test app: detects faces on the rear camera, counts opportunities
  * to see and viewers, and logs anonymous numbers plus battery and heat to CSV.
- * No image ever leaves memory, and the app has no network permission.
+ * No image ever leaves memory. Only the same anonymous numbers are uploaded, to the
+ * VWatch server; a new install registers itself there as a bag ([ensureEnrolled]).
  */
 class MainActivity : ComponentActivity() {
 
@@ -87,6 +91,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var outbox: Outbox
     private lateinit var uploader: Uploader
     private lateinit var health: DeviceHealth
+    /** Self-registration progress for the upload pill; upload thread writes, UI reads. */
+    @Volatile private var enrollState: String? = null
+    /** The server refused registration: don't ask again until the app restarts or settings change. */
+    @Volatile private var enrollRefused = false
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -193,10 +201,7 @@ class MainActivity : ComponentActivity() {
         }
         outbox = Outbox(File(filesDir, "outbox"))
         uploader = Uploader(outbox, ::uploadTarget)
-        uploadExecutor.scheduleWithFixedDelay(
-            { runCatching { uploader.runOnce() }.onFailure { Log.e(TAG, "Upload failed", it) } },
-            5, Config.UPLOAD_INTERVAL_S, TimeUnit.SECONDS,
-        )
+        uploadExecutor.scheduleWithFixedDelay(::uploadCycle, 2, Config.UPLOAD_INTERVAL_S, TimeUnit.SECONDS)
 
         btnSession.setOnClickListener { if (sessionActive) stopSession() else startSession() }
         btnLens.setOnClickListener {
@@ -463,7 +468,7 @@ class MainActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         analysisExecutor.execute {
             tracker = newTracker()
-            logger = SessionLogger(dir, id, if (uploadTarget() != null) outbox else null)
+            logger = SessionLogger(dir, id, if (uploadTarget() != null || autoUpload()) outbox else null)
             stats = SessionStats(now, h)
         }
         sessionActive = true
@@ -591,7 +596,11 @@ class MainActivity : ComponentActivity() {
     private fun uploadColor(): Int = when (uploader.status.state) {
         Uploader.State.OK -> if (outbox.rejectedBatches() > 0) R.color.status_warn else R.color.status_ok
         Uploader.State.IDLE -> R.color.text_secondary
-        Uploader.State.OFF -> R.color.text_muted
+        Uploader.State.OFF -> when {
+            !autoUpload() -> R.color.text_muted
+            enrollRefused -> R.color.status_bad
+            else -> R.color.text_secondary
+        }
         Uploader.State.OFFLINE, Uploader.State.SERVER_ERROR -> R.color.status_warn
         Uploader.State.KEY_REJECTED -> R.color.status_bad
     }
@@ -618,7 +627,59 @@ class MainActivity : ComponentActivity() {
 
     private fun uploadNow() {
         if (uploadExecutor.isShutdown) return
-        uploadExecutor.execute { runCatching { uploader.runOnce() }.onFailure { Log.e(TAG, "Upload failed", it) } }
+        uploadExecutor.execute(::uploadCycle)
+    }
+
+    /** Upload thread only: register if needed, then send what is waiting. */
+    private fun uploadCycle() {
+        runCatching { ensureEnrolled() }.onFailure { Log.e(TAG, "Registration failed", it) }
+        runCatching { uploader.runOnce() }.onFailure { Log.e(TAG, "Upload failed", it) }
+    }
+
+    /**
+     * True when the app should register itself and upload without anyone typing a key:
+     * the build carries a server and enrolment code, and nobody tapped Turn off.
+     */
+    private fun autoUpload(): Boolean =
+        BuildConfig.ENROLL_TOKEN.isNotEmpty() && enrollServer().isNotEmpty() && !prefs.getBoolean("upload_off", false)
+
+    private fun enrollServer(): String =
+        prefs.getString("server_url", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.SERVER_URL
+
+    /**
+     * Upload thread only. A phone with no bag key asks the server for one; the server
+     * names it bag-NN after the phone model. Same phone, same bag, even after a reinstall.
+     */
+    private fun ensureEnrolled() {
+        if (uploadTarget() != null || !autoUpload() || enrollRefused) return
+        enrollState = "Registering…"
+        val server = enrollServer()
+        when (val r = Enroller(server, BuildConfig.ENROLL_TOKEN).enroll(installId(), "${Build.MANUFACTURER} ${Build.MODEL}")) {
+            is Enroller.Result.Registered -> {
+                prefs.edit().putString("server_url", server).putString("bag_key", r.key).apply()
+                enrollState = null
+                val bag = r.key.substringBefore('.')
+                Log.i(TAG, "Registered as $bag")
+                main.post { toast("Registered with the server as $bag") }
+            }
+            is Enroller.Result.Refused -> {
+                enrollRefused = true
+                enrollState = "Not registered: ${r.reason}"
+                Log.w(TAG, "Registration refused: ${r.reason}")
+            }
+            is Enroller.Result.Failed -> {
+                enrollState = "Registering… (offline, will retry)"
+                Log.w(TAG, "Registration failed: ${r.reason}")
+            }
+        }
+    }
+
+    /** Hash of Android's per-app phone ID (kept across reinstalls); a saved random ID if there is none. */
+    private fun installId(): String {
+        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+        val phoneId = androidId?.takeIf { it.isNotBlank() } ?: prefs.getString("install_uuid", null)
+            ?: UUID.randomUUID().toString().also { prefs.edit().putString("install_uuid", it).apply() }
+        return Enroller.installId(phoneId)
     }
 
     /** One short line for the upload pill, e.g. "nord-test · Synced 14:05 · 3 waiting". */
@@ -628,7 +689,7 @@ class MainActivity : ComponentActivity() {
         val waiting = if (n > 0) " · $n waiting" else ""
         val refused = outbox.rejectedBatches().let { if (it > 0) " · $it refused" else "" }
         val state = when (s.state) {
-            Uploader.State.OFF -> return "Upload off"
+            Uploader.State.OFF -> return if (autoUpload()) (enrollState ?: "Registering…") + waiting else "Upload off"
             Uploader.State.IDLE -> "Connecting…$waiting"
             Uploader.State.OK -> "Synced " + (s.lastOkMs?.let { hhmm.format(Date(it)) } ?: "") + waiting + refused
             Uploader.State.OFFLINE -> "Offline$waiting"
@@ -642,7 +703,8 @@ class MainActivity : ComponentActivity() {
     private val hhmm = SimpleDateFormat("HH:mm", Locale.US)
 
     /**
-     * Server address and bag key. The key comes from the server admin
+     * Server address and bag key. Normally the app registers itself and fills these in.
+     * A key can still be typed in: it comes from the server admin
      * (python -m app.manage create-device) and is shown there only once.
      */
     private fun showServerDialog() {
@@ -651,10 +713,10 @@ class MainActivity : ComponentActivity() {
             hint = "https://vwatch.example.com"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
-            setText(prefs.getString("server_url", ""))
+            setText(prefs.getString("server_url", null) ?: BuildConfig.SERVER_URL)
         }
         val key = EditText(this).apply {
-            hint = "bag key, e.g. bag-01.Xk3…"
+            hint = if (BuildConfig.ENROLL_TOKEN.isNotEmpty()) "bag key (empty = register automatically)" else "bag key, e.g. bag-01.Xk3…"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine()
             setText(prefs.getString("bag_key", ""))
@@ -674,15 +736,22 @@ class MainActivity : ComponentActivity() {
                 val k = key.text.toString().trim()
                 when {
                     !u.startsWith("https://") && !u.startsWith("http://") -> toast("Address must start with https://")
+                    k.isEmpty() && BuildConfig.ENROLL_TOKEN.isNotEmpty() -> {
+                        prefs.edit().putString("server_url", u).remove("bag_key").putBoolean("upload_off", false).apply()
+                        enrollRefused = false
+                        enrollState = null
+                        toast("Registering with the server…")
+                        uploadNow()
+                    }
                     !BAG_KEY.matches(k) -> toast("That does not look like a bag key (bag-name.secret)")
                     else -> {
-                        prefs.edit().putString("server_url", u).putString("bag_key", k).apply()
+                        prefs.edit().putString("server_url", u).putString("bag_key", k).putBoolean("upload_off", false).apply()
                         testServer(Uploader.Target(u, k))
                     }
                 }
             }
             .setNeutralButton("Turn off") { _, _ ->
-                prefs.edit().remove("server_url").remove("bag_key").apply()
+                prefs.edit().remove("server_url").remove("bag_key").putBoolean("upload_off", true).apply()
                 uploadNow()
                 toast("Upload off: sessions are saved on the phone only")
             }

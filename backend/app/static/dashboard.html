@@ -142,6 +142,44 @@ tr:last-child td { border-bottom: 0; }
 .gate input { flex: 1; }
 .error { color: var(--critical); margin-top: 8px; min-height: 1.4em; }
 .hidden { display: none !important; }
+.filters .export { margin-left: auto; }
+.print-only { display: none; }
+
+/* ---- PDF export: the browser's "Save as PDF", A4, always light ---- */
+@page { size: A4; margin: 12mm; }
+@media print {
+  :root:root .viz-root {
+    color-scheme: light;
+    --page: #ffffff; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #555555;
+    --grid: #e2e2e2; --axis: #b5b5b5; --border: rgba(11,11,11,0.16); --wash: rgba(11,11,11,0.04);
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  }
+  body.viz-root { background: #fff; font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  main { max-width: none; padding: 0; }
+  .filters, #gate, header.screen-head, #toggle-table, #chart-help, .tooltip { display: none !important; }
+  .print-only { display: block; }
+  .card { padding: 10px 14px; border-radius: 8px; break-inside: avoid; }
+  .kpis { grid-template-columns: 1.3fr repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .kpis .hero { grid-column: auto; }
+  .tile .value { font-size: 20px; }
+  .tile.hero .value { font-size: 30px; }
+  .pair { grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  /* The chart stays whole; its table and the bag list may run onto the next page. */
+  figure.card, .bags { break-inside: auto; }
+  .chart-head, .chart-wrap { break-inside: avoid; break-after: avoid; }
+  #chart-table-wrap { display: block !important; overflow: visible; }
+  #chart-table-wrap thead { display: table-header-group; }
+  #chart-table-wrap tr, .bags tr { break-inside: avoid; }
+  .table-scroll { overflow: visible; }
+  .bags { margin-top: 8px; break-inside: auto; }
+  table { font-size: 11px; }
+  th, td { padding: 4px 6px; }
+  .loading { opacity: 1; }
+}
+.print-head { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--grid); }
+.print-head h1 { font-size: 18px; }
+.print-head .meta { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 4px; color: var(--text-secondary); }
+.print-head .meta strong { color: var(--text-primary); font-weight: 600; }
 </style>
 </head>
 <body class="viz-root">
@@ -157,7 +195,17 @@ tr:last-child td { border-bottom: 0; }
 </section>
 
 <main id="app" class="hidden">
-  <header>
+  <div class="print-only print-head" id="print-head" aria-hidden="true">
+    <h1>VWatch audience report</h1>
+    <div class="meta">
+      <span>Period <strong id="p-period"></strong></span>
+      <span>Bag <strong id="p-bag"></strong></span>
+      <span>Detail <strong id="p-detail"></strong></span>
+      <span>Generated <strong id="p-made"></strong></span>
+    </div>
+    <div class="muted small" style="margin-top:4px">Anonymous counts from the ad bags. No images are recorded. Gender and age are estimates.</div>
+  </div>
+  <header class="screen-head">
     <div>
       <h1>VWatch audience</h1>
       <div class="muted small">Anonymous counts from the ad bags. No images are recorded.</div>
@@ -179,6 +227,7 @@ tr:last-child td { border-bottom: 0; }
       <option value="auto">Auto</option><option value="15m">15 minutes</option>
       <option value="1h">Hourly</option><option value="1d">Daily</option>
     </select></label>
+    <button type="button" class="export" id="export-pdf" disabled>Export PDF</button>
   </div>
 
   <div id="content">
@@ -273,7 +322,7 @@ const nfCompact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumF
 const $ = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const state = { preset: "today", from: null, to: null, bag: "", bucket: "auto", showTable: false, data: null, hover: null };
+const state = { preset: "today", from: null, to: null, bag: "", bucket: "auto", showTable: false, data: null, hover: null, printing: false };
 let refreshTimer = null;
 
 // ------------------------------------------------------------------ helpers
@@ -357,6 +406,7 @@ async function load() {
     state.data = { summary, series, bags, bucket };
     render();
     $("updated").textContent = `Updated ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
+    $("export-pdf").disabled = false;
   } catch (e) {
     if (e.unauthorized) { signOut("That token was not accepted."); return; }
     $("updated").textContent = "Update failed, retrying";
@@ -479,7 +529,8 @@ function renderChart(buckets, bucket) {
   $("tooltip").style.display = "none";
   if (empty) return;
 
-  const W = Math.max(320, $("chart-wrap").clientWidth);
+  // A4 portrait at 12 mm margins is about 700 CSS px wide.
+  const W = state.printing ? 700 : Math.max(320, $("chart-wrap").clientWidth);
   const H = 300, ml = 52, mr = 132, mt = 12, mb = 30;
   const pw = W - ml - mr, ph = H - mt - mb;
   chart.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -652,6 +703,39 @@ function renderBags(bags) {
   }));
 }
 
+// ------------------------------------------------------------ PDF export
+// Uses the browser's print dialog ("Save as PDF"): text stays sharp and selectable,
+// and nothing leaves the browser. The file name comes from the document title.
+const TITLE = document.title;
+function fmtDay(t) { return new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); }
+function preparePrint() {
+  if (!state.data || state.printing) return;
+  const [from, to] = computeRange();
+  const last = to - 1;
+  const period = startOfDay(from) === startOfDay(last) ? fmtDay(from) : `${fmtDay(from)} – ${fmtDay(last)}`;
+  const bagSel = $("bag");
+  const bag = bagSel.value ? bagSel.options[bagSel.selectedIndex].text : "All bags";
+  const per = { "15m": "every 15 minutes", "1h": "hourly", "1d": "daily" }[state.data.bucket];
+  $("p-period").textContent = period;
+  $("p-bag").textContent = bag;
+  $("p-detail").textContent = per;
+  $("p-made").textContent = new Date().toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const name = startOfDay(from) === startOfDay(last) ? dateInputValue(from) : `${dateInputValue(from)} to ${dateInputValue(last)}`;
+  document.title = `VWatch report ${name}${bagSel.value ? " " + bagSel.value : ""}`;
+  state.printing = true;
+  renderChart(state.data.series.buckets, state.data.bucket);
+}
+function finishPrint() {
+  if (!state.printing) return;
+  state.printing = false;
+  document.title = TITLE;
+  if (state.data) renderChart(state.data.series.buckets, state.data.bucket);
+}
+// Ctrl+P works too, not just the button.
+window.addEventListener("beforeprint", preparePrint);
+window.addEventListener("afterprint", finishPrint);
+$("export-pdf").addEventListener("click", () => { preparePrint(); window.print(); });
+
 // -------------------------------------------------------------- controls
 function setPreset(p) {
   state.preset = p;
@@ -676,7 +760,7 @@ function start() {
   setPreset(state.preset);
   load();
   clearInterval(refreshTimer);
-  refreshTimer = setInterval(() => { if (document.visibilityState === "visible") load(); }, REFRESH_MS);
+  refreshTimer = setInterval(() => { if (document.visibilityState === "visible" && !state.printing) load(); }, REFRESH_MS);
 }
 function signOut(message = "") {
   localStorage.removeItem(TOKEN_KEY);

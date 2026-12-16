@@ -12,12 +12,17 @@ class Device(Base):
     """One ad bag (phone or module) allowed to upload."""
 
     __tablename__ = "devices"
+    # Same name as the index create_schema() adds to older databases.
+    __table_args__ = (Index("ix_devices_install_id", "install_id", unique=True),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
     key_hash: Mapped[str] = mapped_column(String(64))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_ms: Mapped[int] = mapped_column(BigInteger)
+    #: Set when the phone registered itself: a hash of the phone's app-specific ID, so a
+    #: reinstall on the same phone gets the same bag back. Null for bags made by an admin.
+    install_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Latest state, updated on every upload, for the bag status table.
     last_seen_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

@@ -22,7 +22,7 @@ The backend that receives bag uploads and serves the live dashboard is in [backe
 ## Privacy by design
 
 - Frames are processed in memory and released immediately. No photo, video or face crop is ever saved.
-- The app sends nothing until a server address and bag key are entered under **Server**. It then sends only the same numbers it logs, to that server only.
+- The app uploads only the same anonymous numbers it logs, and only to the VWatch server. A newly installed release build registers itself there as a bag (see [Uploading](#uploading-to-the-server)); **Server → Turn off** stops all uploading.
 - ML Kit's own usage reporting to Google is disconnected in the manifest, and ONNX Runtime's usage reporting is removed in the manifest and switched off in code, so the VWatch server is the only place data goes.
 - Release builds talk to the server over HTTPS only. Debug builds also allow plain http, for a test server on a laptop.
 - Logs hold only numbers: times, durations, head angles, face size in pixels, estimated distance, sharpness, smile score, male/female and age-band estimates, battery and heat. Nothing in them can identify a person.
@@ -96,13 +96,17 @@ It prints, for each session:
 
 ## Uploading to the server
 
-1. On the server, register the bag: `python -m app.manage create-device bag-01 "Bag 1"`. It prints the bag key once.
-2. In the app tap **Server**, enter the server address (`https://…`) and the key, then **Save and test**. "Connected as bag-01" means it works.
-3. Sessions recorded from then on are uploaded: finished tracks and a health sample every 10 s, sent every minute and when a session stops.
+**Automatic (release builds).** Install the APK and open it: within a few seconds the phone registers itself and shows "Registered with the server as bag-05". Nothing to type. The server numbers bags in order (bag-01, bag-02, …) and names each after the phone model, e.g. "OnePlus AC2001 (auto)"; rename or disable it on the server. The same phone always gets the same bag back, even after a reinstall (until a factory reset). If the phone is offline on first launch it keeps trying every minute, and sessions recorded meanwhile wait to be uploaded.
+
+This needs the server's enrolment code in the build: put `vwatch.enrollToken=<ENROLL_TOKEN>` in `local.properties` (never committed) before `gradlew assembleRelease`. The server address defaults to the live server; set `vwatch.serverUrl` to change it. Debug builds don't self-register unless `vwatch.debugServerUrl` is set, so test phones and the emulator never appear on the live server by accident.
+
+**Manual.** On the server, `python -m app.manage create-device bag-01 "Bag 1"` prints a key once. In the app tap **Server**, enter the address and key, then **Save and test**. Leaving the key empty and saving switches back to automatic registration.
+
+Sessions recorded while uploading is on are uploaded: finished tracks and a health sample every 10 s, sent every minute and when a session stops.
 
 The status line shows `Upload bag-01: OK 14:05, 12 waiting`. Records wait in a queue on the phone until the server confirms them, so nothing is lost while the bag is offline; they go out when the network comes back. A batch the server refuses as malformed is set aside (shown as "batches refused") so it cannot block the rest. A wrong or disabled key stops uploading until the key is changed; the data waits.
 
-Sessions recorded while no server was set stay on the phone only (CSV files and Share still work as before).
+Sessions recorded while uploading was turned off stay on the phone only (CSV files and Share still work as before).
 
 ## Tuning
 

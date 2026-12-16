@@ -20,6 +20,8 @@ services:
       DATABASE_URL: postgresql+psycopg://vwatch:${POSTGRES_PASSWORD}@db:5432/vwatch
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
       READ_TOKEN: ${READ_TOKEN:?set READ_TOKEN in .env}
+      # Optional: lets the app register itself as a new bag (built into the APK). Empty = off.
+      ENROLL_TOKEN: ${ENROLL_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy

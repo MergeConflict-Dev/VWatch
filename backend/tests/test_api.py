@@ -11,6 +11,8 @@ from app.services import bucket_starts
 
 ADMIN = "admin-token-0123456789"
 READ = "read-token-0123456789"
+ENROLL = "enroll-token-0123456789"
+MAX_AUTO = 3
 HOUR = 3_600_000
 # A fixed local midnight in IST (UTC+5:30), a few days ago, so data is never "in the future".
 IST = 330 * 60_000
@@ -27,7 +29,8 @@ def client(tmp_path):
         engine.dispose()
     else:
         url = f"sqlite:///{tmp_path / 'test.db'}"
-    settings = Settings(database_url=url, admin_token=ADMIN, read_token=READ)
+    settings = Settings(database_url=url, admin_token=ADMIN, read_token=READ,
+                        enroll_token=ENROLL, max_auto_devices=MAX_AUTO)
     with TestClient(create_app(settings)) as c:
         yield c
 
@@ -111,6 +114,94 @@ def test_duplicate_device_id_conflicts(client, bag):
 def test_device_id_format_is_enforced(client):
     r = client.post("/v1/admin/devices", json={"device_id": "Bag.1", "name": "x"}, headers=auth(ADMIN))
     assert r.status_code == 422
+
+
+# ------------------------------------------------------- self-registration
+
+PHONE_A = "a" * 64
+PHONE_B = "b" * 64
+
+
+def enroll(client, install_id, model="OnePlus AC2001", token=ENROLL):
+    return client.post("/v1/enroll", json={"install_id": install_id, "model": model}, headers=auth(token))
+
+
+def test_new_phone_becomes_next_bag_and_can_upload(client):
+    client.post("/v1/admin/devices", json={"device_id": "bag-01", "name": "Nord"}, headers=auth(ADMIN))
+    r = enroll(client, PHONE_A)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert (out["device_id"], out["name"]) == ("bag-02", "OnePlus AC2001 (auto)")
+    assert out["api_key"].startswith("bag-02.")
+    assert client.post("/v1/ingest", json={"tracks": [track(1, DAY0)]}, headers=auth(out["api_key"])).status_code == 200
+    assert enroll(client, PHONE_B).json()["device_id"] == "bag-03"
+
+
+def test_same_phone_gets_same_bag_with_new_key(client):
+    first = enroll(client, PHONE_A).json()
+    again = enroll(client, PHONE_A).json()
+    assert again["device_id"] == first["device_id"]
+    assert again["api_key"] != first["api_key"]
+    body = {"tracks": []}
+    assert client.post("/v1/ingest", json=body, headers=auth(first["api_key"])).status_code == 401
+    assert client.post("/v1/ingest", json=body, headers=auth(again["api_key"])).status_code == 200
+    devices = client.get("/v1/admin/devices", headers=auth(ADMIN)).json()
+    assert len(devices) == 1
+
+
+def test_enrolment_needs_the_enrolment_code(client):
+    assert client.post("/v1/enroll", json={"install_id": PHONE_A}).status_code == 401
+    assert enroll(client, PHONE_A, token=READ).status_code == 401
+    assert enroll(client, PHONE_A, token=ADMIN).status_code == 401
+    assert enroll(client, "not-a-hash").status_code == 422
+
+
+def test_disabled_phone_cannot_re_register(client):
+    bag_id = enroll(client, PHONE_A).json()["device_id"]
+    client.patch(f"/v1/admin/devices/{bag_id}", json={"active": False}, headers=auth(ADMIN))
+    assert enroll(client, PHONE_A).status_code == 403
+
+
+def test_self_registration_is_capped(client):
+    for i in range(MAX_AUTO):
+        assert enroll(client, f"{i:064x}").status_code == 200
+    assert enroll(client, "f" * 64).status_code == 429
+    assert enroll(client, f"{0:064x}").status_code == 200  # a known phone still gets its bag back
+
+
+def test_model_name_is_tidied(client):
+    assert enroll(client, PHONE_A, model="  Samsung \n SM-A546E ").json()["name"] == "Samsung SM-A546E (auto)"
+    assert enroll(client, PHONE_B, model="").json()["name"] == "Phone (auto)"
+
+
+def test_self_registration_off_without_code(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'off.db'}", admin_token=ADMIN, read_token=READ)
+    with TestClient(create_app(settings)) as c:
+        assert enroll(c, PHONE_A).status_code == 404
+
+
+def test_enrolment_code_must_be_long_and_distinct(tmp_path):
+    url = f"sqlite:///{tmp_path / 'x.db'}"
+    with pytest.raises(RuntimeError):
+        create_app(Settings(database_url=url, admin_token=ADMIN, read_token=READ, enroll_token="short"))
+    with pytest.raises(RuntimeError):
+        create_app(Settings(database_url=url, admin_token=ADMIN, read_token=READ, enroll_token=READ))
+
+
+def test_old_database_gets_install_id_column(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE devices (id VARCHAR(64) PRIMARY KEY, name VARCHAR(128), key_hash VARCHAR(64), "
+                "active BOOLEAN, created_ms BIGINT, last_seen_ms BIGINT, last_session_id VARCHAR(64), "
+                "last_health_ms BIGINT, last_battery_pct INTEGER, last_charging BOOLEAN, last_temp_c FLOAT, "
+                "last_thermal VARCHAR(16), last_fps FLOAT)")
+    con.commit()
+    con.close()
+    settings = Settings(database_url=f"sqlite:///{path}", admin_token=ADMIN, read_token=READ, enroll_token=ENROLL)
+    with TestClient(create_app(settings)) as c:
+        assert enroll(c, PHONE_A).json()["device_id"] == "bag-01"
+        assert enroll(c, PHONE_A).json()["device_id"] == "bag-01"
 
 
 # ---------------------------------------------------------------- ingest
@@ -292,7 +383,8 @@ def test_old_database_gains_gender_column(tmp_path):
             f"positive_reaction, received_ms) VALUES ('bag-001', 's0', 1, {DAY0}, {DAY0 + 1000}, 0, 0, 0, {DAY0})"))
     engine.dispose()
 
-    settings = Settings(database_url=url, admin_token=ADMIN, read_token=READ)
+    settings = Settings(database_url=url, admin_token=ADMIN, read_token=READ,
+                        enroll_token=ENROLL, max_auto_devices=MAX_AUTO)
     with TestClient(create_app(settings)) as c:
         create_app(settings)  # a second start finds the column already there
         s = stats(c, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)

@@ -1,6 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+// Server settings come from local.properties (never committed) or environment variables:
+//   vwatch.serverUrl      release server, default the live server
+//   vwatch.debugServerUrl debug builds' server, default none, so test phones and emulators
+//                         don't register themselves on the live server
+//   vwatch.enrollToken    the server's ENROLL_TOKEN; without it the app won't self-register
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+fun setting(name: String, env: String, default: String = ""): String =
+    (localProps.getProperty(name) ?: System.getenv(env) ?: default).trim()
+fun quoted(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+val enrollToken = setting("vwatch.enrollToken", "VWATCH_ENROLL_TOKEN")
 
 android {
     namespace = "com.vwatch.audience"
@@ -10,13 +25,17 @@ android {
         applicationId = "com.vwatch.audience"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5-cool"
+        versionCode = 6
+        versionName = "0.6-auto"
         // Release builds talk to the server over HTTPS only.
         manifestPlaceholders["cleartext"] = "false"
         // Bag phones are 64-bit ARM. ONNX Runtime alone is 25-45 MB per CPU type, so ship only this one.
         ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("String", "ENROLL_TOKEN", quoted(enrollToken))
+        buildConfigField("String", "SERVER_URL", quoted(setting("vwatch.serverUrl", "VWATCH_SERVER_URL", "https://35-208-93-0.sslip.io")))
     }
+
+    buildFeatures { buildConfig = true }
 
     buildTypes {
         debug {
@@ -24,6 +43,7 @@ android {
             // ...and run on the x86_64 emulator.
             ndk { abiFilters += "x86_64" }
             manifestPlaceholders["cleartext"] = "true"
+            buildConfigField("String", "SERVER_URL", quoted(setting("vwatch.debugServerUrl", "VWATCH_DEBUG_SERVER_URL")))
         }
         release {
             isMinifyEnabled = false

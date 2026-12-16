@@ -1,7 +1,9 @@
 """Business logic shared by the API and the command-line tool."""
+import re
 import time
 
 from sqlalchemy import case, distinct, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -39,6 +41,51 @@ def rotate_key(db: Session, device: Device) -> schemas.DeviceKeyOut:
     device.key_hash = key_hash
     db.commit()
     return schemas.DeviceKeyOut(device_id=device.id, name=device.name, api_key=api_key)
+
+
+class DeviceDisabled(Exception):
+    pass
+
+
+class EnrollLimit(Exception):
+    pass
+
+
+AUTO_ID = re.compile(r"^bag-(\d+)$")
+
+
+def _next_bag_id(db: Session) -> str:
+    """bag-01, bag-02, ...: one more than the highest number in use, admin-made bags included."""
+    numbers = [int(m.group(1)) for (i,) in db.execute(select(Device.id)) if (m := AUTO_ID.match(i))]
+    return f"bag-{max(numbers, default=0) + 1:02d}"
+
+
+def enroll(db: Session, install_id: str, model: str, max_auto_devices: int) -> schemas.DeviceKeyOut:
+    """
+    Register a phone as a bag, or, if this phone registered before (a reinstall, or a
+    retry after a lost reply), give the same bag a new key. Two phones registering at
+    the same moment can pick the same number; the loser retries with the next one.
+    """
+    name = " ".join(model.split())[:56] or "Phone"
+    for _ in range(5):
+        device = db.scalar(select(Device).where(Device.install_id == install_id))
+        if device is not None:
+            if not device.active:
+                raise DeviceDisabled(device.id)
+            return rotate_key(db, device)
+        if db.scalar(select(func.count()).where(Device.install_id.is_not(None))) >= max_auto_devices:
+            raise EnrollLimit()
+        device_id = _next_bag_id(db)
+        api_key, key_hash = new_device_key(device_id)
+        db.add(Device(id=device_id, name=f"{name} (auto)", key_hash=key_hash, active=True,
+                      created_ms=now_ms(), install_id=install_id))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            continue
+        return schemas.DeviceKeyOut(device_id=device_id, name=f"{name} (auto)", api_key=api_key)
+    raise RuntimeError("Could not pick a free bag ID")
 
 
 def device_out(d: Device) -> schemas.DeviceOut:

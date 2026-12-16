@@ -82,6 +82,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Upload a batch of finished tracks and health samples. Safe to retry: duplicates are skipped."""
         return services.ingest(db, device, body)
 
+    @app.post("/v1/enroll", response_model=schemas.DeviceKeyOut, tags=["bags"])
+    def enroll(body: schemas.EnrollIn, db: Db, authorization: Annotated[str | None, Header()] = None):
+        """
+        A newly installed app registers itself as a bag, using the enrolment code built
+        into the app. The same phone always gets the same bag back, with a fresh key.
+        """
+        if not settings.enroll_token:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Self-registration is off")
+        if not token_matches(bearer(authorization), settings.enroll_token):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid enrolment code")
+        try:
+            return services.enroll(db, body.install_id, body.model, settings.max_auto_devices)
+        except services.DeviceDisabled:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Device is disabled")
+        except services.EnrollLimit:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many self-registered bags")
+
     # ------------------------------------------------- dashboard reads
 
     reader = [Depends(require_reader)]

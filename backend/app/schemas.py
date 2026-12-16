@@ -92,6 +92,13 @@ class DeviceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
 
 
+class EnrollIn(BaseModel):
+    """A phone registering itself. install_id is a hash, never the raw phone ID."""
+    install_id: str = Field(pattern=r"^[0-9a-f]{32,64}$")
+    #: Phone maker and model, e.g. "OnePlus AC2001"; becomes the bag's name.
+    model: str = Field(default="", max_length=64)
+
+
 class DeviceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     active: bool | None = None

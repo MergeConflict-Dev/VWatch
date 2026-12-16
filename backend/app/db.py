@@ -24,6 +24,11 @@ ADDED_COLUMNS = [
     ("track_events", "age_p_30_39", "FLOAT"),
     ("track_events", "age_p_40_49", "FLOAT"),
     ("track_events", "age_p_50_plus", "FLOAT"),
+    ("devices", "install_id", "VARCHAR(64)"),
+]
+# Indexes on added columns. IF NOT EXISTS works on SQLite and Postgres.
+ADDED_INDEXES = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_devices_install_id ON devices (install_id)",
 ]
 
 
@@ -35,6 +40,8 @@ def create_schema(engine: Engine) -> None:
         for table, column, sql_type in ADDED_COLUMNS:
             if column not in {c["name"] for c in insp.get_columns(table)}:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
+        for sql in ADDED_INDEXES:
+            conn.execute(text(sql))
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:

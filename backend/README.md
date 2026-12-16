@@ -21,6 +21,7 @@ It stores no images and no face data: only times, durations, counts, estimated d
 | --- | --- | --- |
 | `ADMIN_TOKEN` | Founders only | Register bags, rotate keys, disable bags; can also read stats |
 | `READ_TOKEN` | Partner, later clients | Dashboard and stats only |
+| `ENROLL_TOKEN` (optional) | Built into the release APK | Register a new bag and get its key ([self-registration](#self-registration)) |
 | Device API key | One per bag, stored in the bag's app | Upload data for that bag only |
 
 Device keys look like `bag-001.<secret>`. The server keeps only a SHA-256 hash, so a lost key can't be recovered. Issue a new one with `rotate-key`; the old key stops working immediately.
@@ -111,6 +112,16 @@ The same actions are available over HTTP under `/v1/admin/devices` with the admi
 PATCH /v1/admin/devices/bag-001   {"active": false}
 ```
 
+### Self-registration
+
+With `ENROLL_TOKEN` set, a newly installed app registers itself: `POST /v1/enroll` with `Authorization: Bearer <ENROLL_TOKEN>` and `{"install_id": "<sha-256 hex>", "model": "OnePlus AC2001"}` returns a bag key like the admin route. The bag gets the next free `bag-NN` and the name "<model> (auto)". The install ID is a hash of the phone's per-app Android ID, so the same phone always gets the same bag back, with a new key.
+
+The enrolment code is built into the APK, so treat it as semi-public. Limits on what a leaked code can do:
+
+- At most `MAX_AUTO_DEVICES` (default 100) self-registered bags; after that registration answers 429.
+- A disabled bag cannot re-register (403).
+- To stop all new registrations, change or remove `ENROLL_TOKEN` and restart. Bags already registered keep working; the next APK needs the new code.
+
 ## Upload contract (for the Android app)
 
 ```
@@ -162,6 +173,8 @@ https://your-server/#token=<READ_TOKEN>
 ```
 
 The part after `#` never reaches the server, but anyone holding the link can open the dashboard, so share it privately. To revoke access, change `READ_TOKEN` and restart the service.
+
+**Export PDF** (next to the filters) saves the current view as an A4 report through the browser's print dialog: choose "Save as PDF". It has the period, bag and time it was made at the top, then the totals, gender and age, the chart, the full table and the bag list, always in light colours. The file is named after the period, e.g. `VWatch report 2026-12-01 to 2026-12-16.pdf`. Ctrl+P gives the same layout. It works on phones too: Chrome opens its print screen, where you pick Save as PDF.
 
 ## Tests
 
