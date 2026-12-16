@@ -16,9 +16,9 @@ object UploadFormat {
     fun timeOk(ms: Long, now: Long): Boolean = ms in EARLIEST_MS..(now + FUTURE_SLACK_MS)
 
     /** One finished track, or null when the phone's clock makes its times unusable. */
-    fun track(sessionId: String, t: AudienceTracker.TrackSummary, lens: String, now: Long): String? {
+    fun track(sessionId: String, t: AudienceTracker.TrackSummary, lens: String, now: Long, at: GeoFix? = null): String? {
         if (!timeOk(t.startMs, now) || !timeOk(t.endMs, now) || t.endMs < t.startMs) return null
-        return obj(
+        return obj(at,
             "session_id" to sessionId.take(64),
             "track_id" to t.trackId.coerceAtLeast(0),
             "start_ms" to t.startMs,
@@ -42,9 +42,10 @@ object UploadFormat {
     /** One health sample, or null when the phone's clock is unusable. */
     fun health(
         sessionId: String, h: DeviceHealth.Snapshot, thermalName: String, fps: Double, meanLuma: Double, now: Long,
+        at: GeoFix? = null,
     ): String? {
         if (!timeOk(h.timeMs, now)) return null
-        return obj(
+        return obj(at,
             "session_id" to sessionId.take(64),
             "time_ms" to h.timeMs,
             "battery_pct" to h.batteryPct.takeIf { it in 0..100 },
@@ -63,8 +64,17 @@ object UploadFormat {
 
     private fun distance(m: Float?): Float? = m?.takeIf { it in 0f..MAX_DISTANCE_M }
 
-    private fun obj(vararg fields: Pair<String, Any?>): String =
-        fields.joinToString(",", "{", "}") { (k, v) -> quote(k) + ":" + value(v) }
+    /** A JSON object; "lat" and "lon" are added only when there is a location, so older servers see no change. */
+    private fun obj(at: GeoFix?, vararg fields: Pair<String, Any?>): String {
+        val all = if (at == null) fields.toList() else fields.toList() + listOf(
+            "lat" to Coordinate(at.roundedLat.coerceIn(-90.0, 90.0)),
+            "lon" to Coordinate(at.roundedLon.coerceIn(-180.0, 180.0)),
+        )
+        return all.joinToString(",", "{", "}") { (k, v) -> quote(k) + ":" + value(v) }
+    }
+
+    /** Latitude or longitude: written with 4 decimals, not the 3 used for other numbers. */
+    private class Coordinate(val v: Double)
 
     private fun value(v: Any?): String = when (v) {
         null -> "null"
@@ -73,6 +83,7 @@ object UploadFormat {
         is Double -> if (v.isFinite()) String.format(Locale.US, "%.3f", v) else "null"
         is String -> quote(v)
         is List<*> -> v.joinToString(",", "[", "]") { value(it) }
+        is Coordinate -> String.format(Locale.US, "%.4f", v.v)
         else -> error("unsupported JSON value: ${v::class}")
     }
 

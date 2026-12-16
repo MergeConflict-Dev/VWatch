@@ -2,7 +2,7 @@
 import re
 import time
 
-from sqlalchemy import case, distinct, func, select
+from sqlalchemy import Integer, case, cast, distinct, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -256,6 +256,59 @@ def timeseries(
                 ("ots", "viewers", "positive_reactions", "male_viewers", "female_viewers"), by_start.get(s, empty))))
             for s in starts
         ],
+    )
+
+
+# Map squares are 0.001 degrees: about 110 m north-south, and 100-110 m east-west in India.
+PLACE_CELL_DEG = 0.001
+MAX_PLACES = 3000
+#: How often the app writes a health sample during a session (Config.HEALTH_LOG_INTERVAL_MS).
+HEALTH_SAMPLE_S = 10
+
+
+def _cell(col):
+    """The map square a latitude or longitude falls in, as a whole number (portable to SQLite and Postgres)."""
+    return cast(func.round(col / PLACE_CELL_DEG), Integer)
+
+
+def places(db: Session, from_ms: int, to_ms: int, device_id: str | None = None) -> schemas.PlacesOut:
+    """People counted and time spent per map square, busiest first."""
+    ky, kx = _cell(TrackEvent.lat).label("ky"), _cell(TrackEvent.lon).label("kx")
+    people = db.execute(
+        select(ky, kx, func.count(), _sum(_viewer), _sum(_positive), _sum(_male_viewer), _sum(_female_viewer))
+        .where(*_where(from_ms, to_ms, device_id), TrackEvent.lat.is_not(None), TrackEvent.lon.is_not(None))
+        .group_by("ky", "kx")
+    ).all()
+
+    hy, hx = _cell(HealthSample.lat).label("ky"), _cell(HealthSample.lon).label("kx")
+    conds = [HealthSample.time_ms >= from_ms, HealthSample.time_ms < to_ms,
+             HealthSample.lat.is_not(None), HealthSample.lon.is_not(None)]
+    if device_id:
+        conds.append(HealthSample.device_id == device_id)
+    presence = db.execute(select(hy, hx, func.count()).where(*conds).group_by("ky", "kx")).all()
+
+    cells: dict[tuple[int, int], list[float]] = {}
+    for y, x, *counts in people:
+        cells[(int(y), int(x))] = [int(c) for c in counts] + [0.0]
+    for y, x, samples in presence:
+        cells.setdefault((int(y), int(x)), [0, 0, 0, 0, 0, 0.0])[5] = round(int(samples) * HEALTH_SAMPLE_S / 60, 1)
+
+    total = db.scalar(select(func.count()).where(*_where(from_ms, to_ms, device_id))) or 0
+    located = sum(int(r[2]) for r in people)
+    ranked = sorted(cells.items(), key=lambda kv: (-kv[1][0], -kv[1][5], kv[0]))[:MAX_PLACES]
+    return schemas.PlacesOut(
+        from_ms=from_ms,
+        to_ms=to_ms,
+        cell_deg=PLACE_CELL_DEG,
+        places=[
+            schemas.PlaceOut(
+                lat=round(y * PLACE_CELL_DEG, 4), lon=round(x * PLACE_CELL_DEG, 4),
+                ots=v[0], viewers=v[1], positive_reactions=v[2], male_viewers=v[3], female_viewers=v[4], minutes=v[5],
+            )
+            for (y, x), v in ranked
+        ],
+        located_ots=located,
+        total_ots=int(total),
     )
 
 

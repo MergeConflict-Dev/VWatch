@@ -8,6 +8,8 @@ before real bags exist. Every number it sends is made up.
 
 It registers sim-bag-1..N (or issues them new keys if they exist), uploads a
 backfill of past hours, then with --live keeps uploading every 30 seconds.
+Each bag walks a loop of busy spots in Bengaluru, stopping a while at each, so
+the dashboard map has places to show.
 Standard library only.
 """
 import argparse
@@ -23,6 +25,15 @@ HOURLY_PROFILE = [0.05, 0.02, 0.01, 0.01, 0.02, 0.05, 0.15, 0.35, 0.55, 0.6, 0.6
                   0.85, 0.8, 0.65, 0.6, 0.7, 0.9, 1.0, 1.0, 0.85, 0.6, 0.35, 0.15]
 PEAK_PEOPLE_PER_HOUR = 260
 IST_OFFSET_S = 19_800
+HEALTH_EVERY_MS = 10_000  # as the app does
+
+# Walking loops (lat, lon), one per bag in turn. Stop at each spot, then walk to the next.
+ROUTES = [
+    [(12.9756, 77.6066), (12.9719, 77.6070), (12.9822, 77.6084), (12.9716, 77.5960)],  # MG Road, Brigade Rd, Commercial St, UB City
+    [(12.9975, 77.6959), (12.9698, 77.7500), (12.9784, 77.7090)],                       # Phoenix Marketcity, Whitefield, Marathahalli
+    [(12.9345, 77.6113), (12.9352, 77.6245), (12.9116, 77.6474)],                       # Forum Koramangala, 5th Block, HSR Layout
+]
+STOP_MS, WALK_MS = 40 * 60_000, 20 * 60_000
 
 
 def post(url, path, body, token, method="POST"):
@@ -52,6 +63,22 @@ class Bag:
         self.next_track = 1
         self.battery = 100.0
         self.temp = 32.0
+        self.route = ROUTES[(int(device_id.rsplit("-", 1)[-1]) - 1) % len(ROUTES)]
+
+    def where(self, t_ms):
+        """(lat, lon, at_a_stop) at time t: a stop for STOP_MS, then a walk to the next stop."""
+        leg = STOP_MS + WALK_MS
+        i, into = divmod(t_ms // 1000 * 1000, leg)
+        a, b = self.route[i % len(self.route)], self.route[(i + 1) % len(self.route)]
+        if into < STOP_MS:
+            return a[0], a[1], True
+        f = (into - STOP_MS) / WALK_MS
+        return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, False
+
+    def place(self, t_ms):
+        lat, lon, _ = self.where(t_ms)
+        # The phone's own error: some tens of metres.
+        return {"lat": round(lat + self.rng.gauss(0, 0.0002), 4), "lon": round(lon + self.rng.gauss(0, 0.0002), 4)}
 
     def people(self, t0_ms, t1_ms):
         """Tracks for people passing between t0 and t1."""
@@ -59,7 +86,8 @@ class Bag:
         t = t0_ms
         while True:
             hour = time.gmtime(t / 1000 + IST_OFFSET_S).tm_hour
-            rate_per_ms = PEAK_PEOPLE_PER_HOUR * self.busyness * HOURLY_PROFILE[hour] / 3_600_000
+            walking = 1.0 if self.where(t)[2] else 0.5  # fewer people facing a bag on the move
+            rate_per_ms = PEAK_PEOPLE_PER_HOUR * self.busyness * walking * HOURLY_PROFILE[hour] / 3_600_000
             t += int(self.rng.expovariate(rate_per_ms)) if rate_per_ms > 0 else 3_600_000
             if t >= t1_ms:
                 return out
@@ -75,20 +103,25 @@ class Bag:
                 "mean_abs_yaw": round(self.rng.uniform(5, 35), 1),
                 "mean_sharpness": round(self.rng.uniform(40, 400), 1),
                 "lens": "wide",
+                **self.place(t + duration),
             })
             self.next_track += 1
 
     def health(self, t_ms):
-        self.battery = max(5.0, self.battery - self.rng.uniform(0.02, 0.05))
-        self.temp = min(46.0, self.temp + self.rng.uniform(-0.05, 0.08))
+        self.battery = max(5.0, self.battery - self.rng.uniform(0.002, 0.005))
+        self.temp = min(46.0, max(30.0, self.temp + self.rng.uniform(-0.025, 0.025)))
         thermal = "none" if self.temp < 39 else "light" if self.temp < 43 else "moderate"
         return {"session_id": self.session, "time_ms": t_ms, "battery_pct": int(self.battery), "charging": False,
                 "battery_temp_c": round(self.temp, 1), "thermal_status": thermal,
-                "fps": round(self.rng.uniform(13.5, 15.0), 1), "mean_luma": round(self.rng.uniform(60, 160), 1)}
+                "fps": round(self.rng.uniform(13.5, 15.0), 1), "mean_luma": round(self.rng.uniform(60, 160), 1),
+                **self.place(t_ms)}
+
+    def health_between(self, t0_ms, t1_ms):
+        return [self.health(t) for t in range(t0_ms - t0_ms % HEALTH_EVERY_MS + HEALTH_EVERY_MS, t1_ms, HEALTH_EVERY_MS)]
 
     def upload(self, url, tracks, health):
-        for i in range(0, max(len(tracks), 1), 2000):
-            post(url, "/v1/ingest", {"tracks": tracks[i:i + 2000], "health": health if i == 0 else []}, self.key)
+        for i in range(0, max(len(tracks), len(health), 1), 2000):
+            post(url, "/v1/ingest", {"tracks": tracks[i:i + 2000], "health": health[i:i + 2000]}, self.key)
 
 
 def main():
@@ -115,7 +148,7 @@ def main():
         start = now - int(a.backfill_hours * 3_600_000)
         for bag in bags:
             tracks = bag.people(start, now)
-            bag.upload(a.url, tracks, [bag.health(now - 1000)])
+            bag.upload(a.url, tracks, bag.health_between(start, now))
             print(f"{bag.device_id}: backfilled {len(tracks)} people over {a.backfill_hours:g} h")
 
     last = now
@@ -124,7 +157,7 @@ def main():
         t = int(time.time() * 1000)
         for bag in bags:
             tracks = bag.people(last, t)
-            bag.upload(a.url, tracks, [bag.health(t)])
+            bag.upload(a.url, tracks, bag.health_between(last, t))
         print(f"{time.strftime('%H:%M:%S')} uploaded {sum(1 for _ in bags)} bags")
         last = t
 

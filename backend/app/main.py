@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from . import schemas, services
@@ -71,6 +72,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def dashboard():
         return FileResponse(STATIC / "dashboard.html", headers={"Cache-Control": "no-cache"})
 
+    # Map library used by the dashboard, served from here so the page needs no outside scripts.
+    app.mount("/vendor", StaticFiles(directory=STATIC / "vendor"), name="vendor")
+
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         return {"ok": True}
@@ -123,6 +127,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return services.timeseries(db, f, t, bucket, tz_offset_min, device_id)
         except ValueError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+    @app.get("/v1/stats/places", response_model=schemas.PlacesOut, tags=["stats"], dependencies=reader)
+    def stats_places(db: Db, from_ms: int, to_ms: int, device_id: str | None = None):
+        """People counted and time spent per map square of about 110 m, busiest first."""
+        f, t = time_range(from_ms, to_ms)
+        return services.places(db, f, t, device_id)
 
     @app.get("/v1/stats/bags", response_model=list[schemas.BagStatusOut], tags=["stats"], dependencies=reader)
     def stats_bags(db: Db, from_ms: int, to_ms: int):

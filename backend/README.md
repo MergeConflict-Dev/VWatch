@@ -135,18 +135,20 @@ Content-Type: application/json
      "start_ms": 1797150000000, "end_ms": 1797150003200, "facing_ms": 1800,
      "is_viewer": true, "positive_reaction": false,
      "min_distance_m": 1.4, "max_distance_m": 4.2, "mean_abs_yaw": 11.5,
-     "mean_sharpness": 182.0, "lens": "wide", "gender": "female", "age_band": "20_29"}
+     "mean_sharpness": 182.0, "lens": "wide", "gender": "female", "age_band": "20_29",
+     "lat": 12.9975, "lon": 77.6959}
   ],
   "health": [
     {"session_id": "20261214_101500", "time_ms": 1797150010000, "battery_pct": 81, "charging": false,
      "battery_temp_c": 37.2, "thermal_status": "light", "thermal_headroom": 0.62,
-     "fps": 14.6, "mean_luma": 118.0}
+     "fps": 14.6, "mean_luma": 118.0, "lat": 12.9975, "lon": 77.6959}
   ]
 }
 ```
 
 - **Fields** match the columns of the app's `tracks.csv` and `health.csv`. Times are epoch milliseconds.
 - **`gender`** is `"male"`, `"female"` or `null` (the phone could not estimate it). **`age_band`** is `"under_20"`, `"20_29"`, `"30_39"`, `"40_49"`, `"50_plus"` or `null`. Older app versions leave them out, which counts as `null`.
+- **`lat` / `lon`** are where the bag was (the phone's latest reading, 4 decimals), sent together or not at all. Missing means no usable reading (or an older app).
 - **Retries are safe.** A track is identified by bag + `session_id` + `track_id`, and a health sample by bag + `time_ms`. Re-sent rows are skipped, so the app should keep a batch until it gets a 200.
 - **Response:** `{"accepted_tracks", "duplicate_tracks", "accepted_health"}`.
 - **Limits:** up to 5,000 tracks and 2,000 health samples per request.
@@ -154,12 +156,13 @@ Content-Type: application/json
 
 ## Stats API (what the dashboard uses)
 
-All three need the read or admin token. Times are epoch milliseconds.
+All need the read or admin token. Times are epoch milliseconds.
 
 | Endpoint | Returns |
 | --- | --- |
 | `GET /v1/stats/summary?from_ms&to_ms[&device_id]` | OTS, viewers, view rate, positive reactions, average attention, bags reporting, male/female OTS and viewers, and OTS and viewers per age band |
 | `GET /v1/stats/timeseries?from_ms&to_ms&bucket=15m\|1h\|1d&tz_offset_min=330[&device_id]` | Counts per bucket, aligned to local time (IST by default), empty buckets included |
+| `GET /v1/stats/places?from_ms&to_ms[&device_id]` | People counted and time spent per map square of 0.001° (about 110 m), busiest first; plus how many people had a location. Time spent comes from health samples (10 s each) |
 | `GET /v1/stats/bags?from_ms&to_ms` | Each bag's online status, battery, temperature, heat state, frame rate and counts |
 
 A track is counted in the period in which it started.
@@ -174,7 +177,9 @@ https://your-server/#token=<READ_TOKEN>
 
 The part after `#` never reaches the server, but anyone holding the link can open the dashboard, so share it privately. To revoke access, change `READ_TOKEN` and restart the service.
 
-**Export PDF** (next to the filters) saves the current view as an A4 report through the browser's print dialog: choose "Save as PDF". It has the period, bag and time it was made at the top, then the totals, gender and age, the chart, the full table and the bag list, always in light colours. The file is named after the period, e.g. `VWatch report 2026-12-01 to 2026-12-16.pdf`. Ctrl+P gives the same layout. It works on phones too: Chrome opens its print screen, where you pick Save as PDF.
+**Map.** "Where people saw the bag" shows each ~100 m area the bags reported from during sessions: orange circles sized by opportunities to see, grey dots where a bag passed and nobody was counted. Hover a circle for its numbers. The **Top places** table under it lists the ten busiest areas, with time spent there and opportunities per hour (shown once a bag spent at least 10 minutes there), so places can be compared fairly; click a row to find it on the map. The map library ([Leaflet](https://leafletjs.com), BSD licence) is served by the backend from `app/static/vendor/`; the street tiles come from OpenStreetMap. Their free tile service suits light internal use. For a client-facing dashboard with many viewers, switch the tile URL in `dashboard.html` to a paid provider.
+
+**Export PDF** (next to the filters) saves the current view as an A4 report through the browser's print dialog: choose "Save as PDF". It has the period, bag and time it was made at the top, then the totals, gender and age, the chart, the full table, the map with top places and the bag list, always in light colours. The file is named after the period, e.g. `VWatch report 2026-12-01 to 2026-12-16.pdf`. Ctrl+P gives the same layout. It works on phones too: Chrome opens its print screen, where you pick Save as PDF.
 
 ## Tests
 

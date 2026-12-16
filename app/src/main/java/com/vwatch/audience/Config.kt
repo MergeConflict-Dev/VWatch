@@ -105,6 +105,30 @@ object Config {
     /** Short labels for the screen, same order as [AGE_BANDS]. */
     val AGE_LABELS = listOf("<20", "20s", "30s", "40s", "50+")
 
+    // ---- Location (LocationTracker), only during a session ----
+
+    /** One location reading a minute, at "balanced power" accuracy (Wi-Fi and towers, not GPS). */
+    const val LOCATION_INTERVAL_MS = 60_000L
+
+    /** Readings other apps trigger are taken too, but not more often than this. */
+    const val LOCATION_MIN_INTERVAL_MS = 30_000L
+
+    /** A reading older than this is not attached to records... */
+    const val LOCATION_MAX_AGE_MS = 5 * 60_000L
+
+    /** ...nor one rougher than this (an "approximate location" is about 2 km). */
+    const val LOCATION_MAX_ACCURACY_M = 500f
+
+    /**
+     * Safety net when Wi-Fi and towers give nothing usable (Wi-Fi scanning off, rough cell-only
+     * readings): after this long without a usable reading, take one GPS reading (Android gives up
+     * after 30 s)...
+     */
+    const val LOCATION_GPS_FALLBACK_AFTER_MS = 2 * 60_000L
+
+    /** ...and at most this often, so GPS runs at most about a tenth of the time. */
+    const val LOCATION_GPS_FALLBACK_EVERY_MS = 5 * 60_000L
+
     /** How often waiting records are sent to the server (also sent when a session stops). */
     const val UPLOAD_INTERVAL_S = 60L
 

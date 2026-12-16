@@ -9,7 +9,7 @@ import java.util.Locale
 /**
  * Writes one session's anonymous logs as CSV, and queues the same records in
  * [outbox] for upload when a server is set (null = save on the phone only):
- *  - tracks.csv  one row per person-track (numbers only)
+ *  - tracks.csv  one row per person-track (numbers only), with the bag's rough location
  *  - health.csv  battery, heat, fps and counts every [Config.HEALTH_LOG_INTERVAL_MS]
  *  - summary.txt totals written when the session stops
  * Every row is flushed immediately so a crash or a dead battery loses at most one row.
@@ -31,19 +31,19 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
             "session_id,track_id,start_time,start_ms,end_ms,duration_ms,frames,facing_frames,facing_ms," +
                 "is_viewer,positive_reaction,max_face_px,min_distance_m,max_distance_m,mean_abs_yaw,min_abs_yaw," +
                 "max_smile_facing,mean_sharpness,max_sharpness,lens,gender,male_prob,gender_samples,age_band,age_conf," +
-                Config.AGE_BANDS.joinToString(",") { "p_age_$it" } + "\n"
+                Config.AGE_BANDS.joinToString(",") { "p_age_$it" } + ",lat,lon,location_accuracy_m\n"
         )
         health.write(
             "session_id,time,time_ms,battery_pct,charging,battery_temp_c,thermal_status,thermal_headroom," +
                 "analysis_fps,avg_inference_ms,mean_luma,faces_now,ots_total,viewers_total,positive_total," +
-                "lens,zoom_ratio,bag_mode,target_fps,rate_mode\n"
+                "lens,zoom_ratio,bag_mode,target_fps,rate_mode,lat,lon,location_accuracy_m\n"
         )
         tracks.flush()
         health.flush()
     }
 
     @Synchronized
-    fun logTrack(t: AudienceTracker.TrackSummary, lens: String) {
+    fun logTrack(t: AudienceTracker.TrackSummary, lens: String, at: GeoFix? = null) {
         tracks.write(
             listOf(
                 sessionId, t.trackId, iso.format(Date(t.startMs)), t.startMs, t.endMs, t.durationMs,
@@ -54,11 +54,12 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
                 t.gender ?: "", t.maleProb?.let { fmt(it) } ?: "", t.genderSamples,
                 t.ageBand ?: "", t.ageConfidence?.let { fmt(it) } ?: "",
                 *Array(Config.AGE_BANDS.size) { k -> t.ageProbs?.let { fmt(it[k]) } ?: "" },
+                *place(at),
             ).joinToString(",") + "\n"
         )
         tracks.flush()
         if (outbox != null) {
-            val json = UploadFormat.track(sessionId, t, lens, System.currentTimeMillis())
+            val json = UploadFormat.track(sessionId, t, lens, System.currentTimeMillis(), at)
             if (json != null) outbox.addTrack(json) else skippedBadClock++
         }
     }
@@ -67,20 +68,20 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
     fun logHealth(
         h: DeviceHealth.Snapshot, fps: Double, avgInferenceMs: Double, meanLuma: Double,
         facesNow: Int, ots: Int, viewers: Int, positive: Int, lens: String, zoom: Float, bagMode: Boolean,
-        targetFps: Int, rateMode: String,
+        targetFps: Int, rateMode: String, at: GeoFix? = null,
     ) {
         health.write(
             listOf(
                 sessionId, iso.format(Date(h.timeMs)), h.timeMs, h.batteryPct, h.charging, fmt(h.batteryTempC),
                 DeviceHealth.thermalName(h.thermalStatus), h.thermalHeadroom?.let { fmt(it) } ?: "",
                 fmt(fps), fmt(avgInferenceMs), fmt(meanLuma), facesNow, ots, viewers, positive,
-                lens, fmt(zoom), bagMode, targetFps, rateMode,
+                lens, fmt(zoom), bagMode, targetFps, rateMode, *place(at),
             ).joinToString(",") + "\n"
         )
         health.flush()
         if (outbox != null) {
             val json = UploadFormat.health(
-                sessionId, h, DeviceHealth.thermalName(h.thermalStatus), fps, meanLuma, System.currentTimeMillis(),
+                sessionId, h, DeviceHealth.thermalName(h.thermalStatus), fps, meanLuma, System.currentTimeMillis(), at,
             )
             if (json != null) outbox.addHealth(json) else skippedBadClock++
         }
@@ -92,6 +93,11 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
         tracks.close()
         health.close()
     }
+
+    private fun place(at: GeoFix?): Array<Any> = if (at == null) arrayOf("", "", "") else arrayOf(
+        String.format(Locale.US, "%.4f", at.roundedLat), String.format(Locale.US, "%.4f", at.roundedLon),
+        String.format(Locale.US, "%.0f", at.accuracyM),
+    )
 
     private fun fmt(v: Float) = String.format(Locale.US, "%.3f", v)
     private fun fmt(v: Double) = String.format(Locale.US, "%.3f", v)

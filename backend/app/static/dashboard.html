@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VWatch audience dashboard</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <style>
 .viz-root {
   color-scheme: light;
@@ -143,6 +144,31 @@ tr:last-child td { border-bottom: 0; }
 .error { color: var(--critical); margin-top: 8px; min-height: 1.4em; }
 .hidden { display: none !important; }
 .filters .export { margin-left: auto; }
+
+/* ---- Map of places ---- */
+.places { margin-top: 12px; }
+.map-wrap { position: relative; margin-top: 12px; }
+#map { height: 380px; border-radius: 8px; border: 1px solid var(--border); background: var(--wash); z-index: 0; }
+.legend .dot { display: inline-block; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
+.places h3 { font-size: 13px; font-weight: 600; margin: 16px 0 0; }
+#places-table tbody tr { cursor: pointer; }
+#places-table tbody tr:hover td { background: var(--wash); }
+#places-table a { color: var(--text-secondary); }
+.leaflet-container { font: inherit; }
+.leaflet-tooltip.vw-tip {
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); font-size: 12px; min-width: 150px;
+}
+.leaflet-tooltip.vw-tip::before { display: none; }
+.vw-tip .when { color: var(--text-secondary); margin-bottom: 4px; }
+.vw-tip .row { display: flex; justify-content: space-between; gap: 12px; }
+.vw-tip .row strong { font-variant-numeric: tabular-nums; }
+.leaflet-control-attribution { font-size: 10px; }
+/* Street tiles are light; in dark mode dim and invert them so the page stays dark. */
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) #map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85); }
+}
+:root[data-theme="dark"] #map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85); }
 .print-only { display: none; }
 
 /* ---- PDF export: the browser's "Save as PDF", A4, always light ---- */
@@ -172,6 +198,11 @@ tr:last-child td { border-bottom: 0; }
   #chart-table-wrap tr, .bags tr { break-inside: avoid; }
   .table-scroll { overflow: visible; }
   .bags { margin-top: 8px; break-inside: auto; }
+  .places { margin-top: 8px; break-inside: auto; }
+  .places .chart-head, .map-wrap { break-inside: avoid; break-after: avoid; }
+  #map .leaflet-tile-pane { filter: none !important; }
+  .leaflet-control-zoom { display: none; }
+  #places-table tr { break-inside: avoid; }
   table { font-size: 11px; }
   th, td { padding: 4px 6px; }
   .loading { opacity: 1; }
@@ -296,6 +327,34 @@ tr:last-child td { border-bottom: 0; }
       </div>
     </figure>
 
+    <section class="card places" aria-labelledby="m-title">
+      <div class="chart-head">
+        <div>
+          <h2 id="m-title">Where people saw the bag</h2>
+          <div class="muted small">Each circle is an area of about 100 m. Locations are approximate (50–100 m).</div>
+          <div class="legend" aria-hidden="true" style="margin-top:6px">
+            <span><span class="dot" style="width:12px;height:12px;background:var(--series-2);opacity:.75"></span>Opportunities to see (bigger = more)</span>
+            <span><span class="dot" style="width:7px;height:7px;background:var(--axis)"></span>Bag passed, nobody counted</span>
+          </div>
+        </div>
+      </div>
+      <div class="map-wrap" id="map-wrap">
+        <div id="map" role="region" aria-label="Map of places, details in the table below"></div>
+      </div>
+      <div class="empty hidden" id="map-empty">No locations in this period. Bags record where they are during a session from app version 0.7.</div>
+      <div class="muted small" id="map-note" style="margin-top:8px"></div>
+      <div id="places-list">
+        <h3>Top places</h3>
+        <div class="table-scroll">
+          <table id="places-table">
+            <thead><tr><th>#</th><th>Place</th><th class="num">Time there</th><th class="num">Opportunities</th>
+              <th class="num">Viewers</th><th class="num">View rate</th><th class="num">Opportunities per hour</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section class="card bags">
       <h2>Bags</h2>
       <div class="muted small">Status now; counts for the selected period.</div>
@@ -311,6 +370,7 @@ tr:last-child td { border-bottom: 0; }
   </div>
 </main>
 
+<script src="/vendor/leaflet/leaflet.js"></script>
 <script>
 "use strict";
 const TOKEN_KEY = "vwatch.readToken";
@@ -398,12 +458,13 @@ async function load() {
   $("content").classList.add("loading");
   try {
     const base = { from_ms: from, to_ms: to };
-    const [summary, series, bags] = await Promise.all([
+    const [summary, series, bags, places] = await Promise.all([
       api("/v1/stats/summary", { ...base, device_id: state.bag }),
       api("/v1/stats/timeseries", { ...base, bucket, tz_offset_min: tz, device_id: state.bag }),
       api("/v1/stats/bags", base),
+      api("/v1/stats/places", { ...base, device_id: state.bag }),
     ]);
-    state.data = { summary, series, bags, bucket };
+    state.data = { summary, series, bags, bucket, places, view: `${from}|${state.preset}|${state.bag}` };
     render();
     $("updated").textContent = `Updated ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
     $("export-pdf").disabled = false;
@@ -432,6 +493,7 @@ function render() {
   renderChart(series.buckets, bucket);
   renderChartTable(series.buckets, bucket);
   renderBags(bags);
+  renderPlaces(state.data.places, state.data.view);
 }
 
 function renderGender(s) {
@@ -703,10 +765,118 @@ function renderBags(bags) {
   }));
 }
 
+// ------------------------------------------------------------------ places
+const TOP_PLACES = 10;
+let map = null, placeLayer = null, mapView = null;
+const placeMarkers = new Map();
+
+function fmtMinutes(m) {
+  if (!m) return "–";
+  if (m < 1) return "< 1 min";
+  if (m < 60) return `${Math.round(m)} min`;
+  const h = Math.floor(m / 60), r = Math.round(m % 60);
+  return r ? `${h} h ${r} min` : `${h} h`;
+}
+function fmtPlace(p) { return `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`; }
+function viewRate(p) { return p.ots ? `${Math.round((p.viewers / p.ots) * 100)}%` : "–"; }
+// Per hour only when the bag stayed long enough for the rate to mean something.
+function perHour(p) { return p.minutes >= 10 ? fmtCount(Math.round(p.ots / (p.minutes / 60))) : "–"; }
+function cssVar(name) {
+  if (state.printing) return PRINT_COLORS[name];
+  return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
+// The print colours from the @media print block: during "beforeprint" the screen colours still apply.
+const PRINT_COLORS = { "--surface-1": "#ffffff", "--series-2": "#f47230", "--axis": "#b5b5b5" };
+
+function placeTip(p) {
+  const row = (label, value) => el("div", { class: "row" }, el("span", { class: "muted" }, label), el("strong", {}, value));
+  return el("div", {},
+    el("div", { class: "when" }, fmtPlace(p)),
+    row("Opportunities", fmtCount(p.ots)),
+    row("Viewers", `${fmtCount(p.viewers)} (${viewRate(p)})`),
+    row("Smiled", fmtCount(p.positive_reactions)),
+    row("Male / female viewers", `${fmtCount(p.male_viewers)} / ${fmtCount(p.female_viewers)}`),
+    row("Time there", fmtMinutes(p.minutes)));
+}
+
+function ensureMap() {
+  if (map || !window.L) return map;
+  map = L.map("map", { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
+  placeLayer = L.layerGroup().addTo(map);
+  map.on("focus", () => map.scrollWheelZoom.enable());
+  map.on("blur", () => map.scrollWheelZoom.disable());
+  return map;
+}
+
+function renderPlaces(data, view) {
+  const places = data.places;
+  const seen = places.filter((p) => p.ots > 0);
+  const none = !places.length;
+  $("map-wrap").classList.toggle("hidden", none || !window.L);
+  $("map-empty").classList.toggle("hidden", !none);
+  $("places-list").classList.toggle("hidden", !seen.length);
+  const missing = data.total_ots - data.located_ots;
+  $("map-note").textContent = !data.total_ots || none ? "" : missing > 0
+    ? `${fmtCount(data.located_ots)} of ${fmtCount(data.total_ots)} opportunities have a location. The rest came from bags with no location fix or an older app.`
+    : `All ${fmtCount(data.total_ots)} opportunities have a location.`;
+
+  const top = seen.slice(0, TOP_PLACES);
+  $("places-table").tBodies[0].replaceChildren(...top.map((p, i) => {
+    const maps = el("a", { href: `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`, target: "_blank", rel: "noopener" }, "Open map");
+    const tr = el("tr", { tabindex: 0, title: "Show on the map above" },
+      el("td", {}, i + 1),
+      el("td", {}, fmtPlace(p), " · ", maps),
+      el("td", { class: "num" }, fmtMinutes(p.minutes)),
+      el("td", { class: "num" }, fmtCount(p.ots)),
+      el("td", { class: "num" }, fmtCount(p.viewers)),
+      el("td", { class: "num" }, viewRate(p)),
+      el("td", { class: "num" }, perHour(p)));
+    const show = (e) => { if (e.target.closest("a")) return; focusPlace(p); };
+    tr.addEventListener("click", show);
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") show(e); });
+    return tr;
+  }));
+
+  if (none || !ensureMap()) return;
+  placeLayer.clearLayers();
+  placeMarkers.clear();
+  const ring = cssVar("--surface-1"), fill = cssVar("--series-2"), passed = cssVar("--axis");
+  const max = Math.max(1, ...seen.map((p) => p.ots));
+  // Biggest first, so smaller circles are drawn on top and stay hoverable.
+  for (const p of [...places].sort((a, b) => b.ots - a.ots)) {
+    const marker = p.ots > 0
+      ? L.circleMarker([p.lat, p.lon], { radius: 5 + 19 * Math.sqrt(p.ots / max), color: ring, weight: 2, fillColor: fill, fillOpacity: 0.7 })
+      : L.circleMarker([p.lat, p.lon], { radius: 3.5, color: ring, weight: 1, fillColor: passed, fillOpacity: 0.9 });
+    marker.bindTooltip(() => placeTip(p), { className: "vw-tip", direction: "top", offset: [0, -6] });
+    marker.addTo(placeLayer);
+    placeMarkers.set(`${p.lat},${p.lon}`, marker);
+  }
+  // Re-fit only when the period or bag changes, not on the 30-second refresh.
+  if (view !== mapView) {
+    mapView = view;
+    map.invalidateSize();
+    const bounds = L.latLngBounds(places.map((p) => [p.lat, p.lon]));
+    map.fitBounds(bounds.pad(0.15), { maxZoom: 16, animate: false });
+  }
+}
+
+function focusPlace(p) {
+  if (!map) return;
+  $("map-wrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  map.setView([p.lat, p.lon], Math.max(map.getZoom(), 16));
+  placeMarkers.get(`${p.lat},${p.lon}`)?.openTooltip();
+}
+
 // ------------------------------------------------------------ PDF export
 // Uses the browser's print dialog ("Save as PDF"): text stays sharp and selectable,
 // and nothing leaves the browser. The file name comes from the document title.
 const TITLE = document.title;
+const PRINT_MAP = { width: "650px", height: "300px" };
 function fmtDay(t) { return new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); }
 function preparePrint() {
   if (!state.data || state.printing) return;
@@ -724,13 +894,21 @@ function preparePrint() {
   document.title = `VWatch report ${name}${bagSel.value ? " " + bagSel.value : ""}`;
   state.printing = true;
   renderChart(state.data.series.buckets, state.data.bucket);
+  // The map is sized for the printed page now, before printing starts: it keeps its centre,
+  // and the smaller view needs only street tiles that are already loaded.
+  if (map) { Object.assign($("map").style, PRINT_MAP); map.invalidateSize({ pan: true, animate: false }); }
+  repaintPlaces();
 }
 function finishPrint() {
   if (!state.printing) return;
   state.printing = false;
   document.title = TITLE;
   if (state.data) renderChart(state.data.series.buckets, state.data.bucket);
+  if (map) { Object.assign($("map").style, { width: "", height: "" }); map.invalidateSize({ pan: true, animate: false }); }
+  repaintPlaces();
 }
+// Circle colours come from the page's colours, which are always light on paper: redraw in place.
+function repaintPlaces() { if (state.data) renderPlaces(state.data.places, state.data.view); }
 // Ctrl+P works too, not just the button.
 window.addEventListener("beforeprint", preparePrint);
 window.addEventListener("afterprint", finishPrint);

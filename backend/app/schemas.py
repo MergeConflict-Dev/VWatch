@@ -15,6 +15,18 @@ AGE_BANDS = ("under_20", "20_29", "30_39", "40_49", "50_plus")
 AgeBand = Literal["under_20", "20_29", "30_39", "40_49", "50_plus"]
 
 
+class _Located(BaseModel):
+    """Where the bag was: latitude and longitude together, or neither."""
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _pair(self):
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("lat and lon must be sent together")
+        return self
+
+
 def _check_time(ms: int) -> int:
     now = int(time.time() * 1000)
     if not EARLIEST_MS <= ms <= now + FUTURE_SLACK_MS:
@@ -22,7 +34,7 @@ def _check_time(ms: int) -> int:
     return ms
 
 
-class TrackIn(BaseModel):
+class TrackIn(_Located):
     session_id: str = Field(min_length=1, max_length=64)
     track_id: int = Field(ge=0)
     start_ms: int
@@ -62,7 +74,7 @@ class TrackIn(BaseModel):
         return self
 
 
-class HealthIn(BaseModel):
+class HealthIn(_Located):
     session_id: str = Field(min_length=1, max_length=64)
     time_ms: int
     battery_pct: int | None = Field(default=None, ge=0, le=100)
@@ -155,6 +167,31 @@ class TimeseriesOut(BaseModel):
     to_ms: int
     bucket: str
     buckets: list[BucketOut]
+
+
+class PlaceOut(BaseModel):
+    """One map square of about 110 m (0.001 degrees), named by its centre."""
+    lat: float
+    lon: float
+    ots: int
+    viewers: int
+    positive_reactions: int
+    male_viewers: int
+    female_viewers: int
+    #: Time bags spent in this square during sessions, from their health samples.
+    minutes: float
+
+
+class PlacesOut(BaseModel):
+    from_ms: int
+    to_ms: int
+    #: Size of a square in degrees.
+    cell_deg: float
+    #: Squares with the most people first; at most a few thousand.
+    places: list[PlaceOut]
+    #: People counted with a location, and in all (older apps and phones without a fix send none).
+    located_ots: int
+    total_ots: int
 
 
 class BagStatusOut(BaseModel):

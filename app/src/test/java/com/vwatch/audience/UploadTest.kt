@@ -65,6 +65,17 @@ class UploadTest {
     }
 
     @Test
+    fun locationIsAddedOnlyWhenKnown() {
+        val at = GeoFix(12.99753, 77.69591, 40f, 0)
+        val t = UploadFormat.track("s", summary(), "main", now, at)!!
+        assertTrue(t, t.endsWith(",\"lat\":12.9975,\"lon\":77.6959}"))
+        val h = UploadFormat.health("s", snapshot(), "none", 12.0, 90.0, now, at)!!
+        assertTrue(h, h.endsWith(",\"lat\":12.9975,\"lon\":77.6959}"))
+        assertFalse(UploadFormat.track("s", summary(), "main", now)!!.contains("lat"))
+        assertFalse(UploadFormat.health("s", snapshot(), "none", 12.0, 90.0, now)!!.contains("lat"))
+    }
+
+    @Test
     fun stringsAreEscaped() {
         assertEquals("\"a\\\"b\\\\c\\nd\\u0001\"", UploadFormat.quote("a\"b\\c\nd\u0001"))
     }

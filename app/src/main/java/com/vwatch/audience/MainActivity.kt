@@ -61,6 +61,7 @@ import java.util.concurrent.TimeUnit
  * to see and viewers, and logs anonymous numbers plus battery and heat to CSV.
  * No image ever leaves memory. Only the same anonymous numbers are uploaded, to the
  * VWatch server; a new install registers itself there as a bag ([ensureEnrolled]).
+ * During a session the bag's rough location is attached to each record ([LocationTracker]).
  */
 class MainActivity : ComponentActivity() {
 
@@ -91,6 +92,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var outbox: Outbox
     private lateinit var uploader: Uploader
     private lateinit var health: DeviceHealth
+    private lateinit var location: LocationTracker
+    /** Location permission was asked for since the app started: ask at most once per launch. */
+    private var locationAsked = false
     /** Self-registration progress for the upload pill; upload thread writes, UI reads. */
     @Volatile private var enrollState: String? = null
     /** The server refused registration: don't ask again until the app restarts or settings change. */
@@ -167,6 +171,15 @@ class MainActivity : ComponentActivity() {
 
     private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showMessage("VWatch needs the camera to count viewers.\n\nAllow camera access in Settings → Apps → VWatch → Permissions.")
+        askLocation()
+    }
+
+    private val requestLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        when {
+            result.values.none { it } -> toast("Location not allowed: this bag's places won't show on the map")
+            location.approximateOnly() -> toast("Only approximate location allowed: places won't show on the map")
+        }
+        if (sessionActive) location.start()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -194,6 +207,7 @@ class MainActivity : ComponentActivity() {
         btnSession = findViewById(R.id.btnSession)
         btnLens = findViewById(R.id.btnLens)
         health = DeviceHealth(this)
+        location = LocationTracker(this)
         calibK = loadCalibration()
         analysisExecutor.execute {
             faceModel = runCatching { FaceAttributes(this) }
@@ -233,6 +247,7 @@ class MainActivity : ComponentActivity() {
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
+            askLocation()
         } else {
             requestCamera.launch(Manifest.permission.CAMERA)
         }
@@ -252,6 +267,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         main.removeCallbacks(uiTick)
         if (sessionActive) stopSession()
+        location.stop()
         analysisExecutor.execute { analyzer?.close(); faceModel?.close() }
         analysisExecutor.shutdown()
         uploadExecutor.shutdown()
@@ -426,7 +442,10 @@ class MainActivity : ComponentActivity() {
         governor.onFrame(frame.timestampMs, frame.faces.count { it.sharpness >= Config.MIN_FACE_SHARPNESS })
         val ended = tracker.update(frame)
         stats?.onFrame(frame)
-        logger?.let { lg -> ended.forEach { lg.logTrack(it, lensLabel) } }
+        if (ended.isNotEmpty()) logger?.let { lg ->
+            val at = location.current()
+            ended.forEach { lg.logTrack(it, lensLabel, at) }
+        }
 
         lastFrame = frame
         live = Live(
@@ -474,6 +493,7 @@ class MainActivity : ComponentActivity() {
         sessionActive = true
         sessionStartMs = now
         lastSessionDir = dir
+        if (location.hasPermission()) location.start() else askLocation()
         tick = 0
         btnSession.text = "Stop session"
         btnSession.setBackgroundResource(R.drawable.btn_stop)
@@ -486,9 +506,11 @@ class MainActivity : ComponentActivity() {
         btnSession.setBackgroundResource(R.drawable.btn_start)
         val h = health.read()
         val lens = lensLabel
+        val at = location.current()
+        location.stop()
         analysisExecutor.execute {
             val lg = logger ?: return@execute
-            tracker.finishAll().forEach { lg.logTrack(it, lens) }
+            tracker.finishAll().forEach { lg.logTrack(it, lens, at) }
             val summary = stats?.summary(System.currentTimeMillis(), h, tracker, lg.dir.name) ?: ""
             lg.finish(summary)
             logger = null
@@ -510,13 +532,17 @@ class MainActivity : ComponentActivity() {
                 val bag = bagMode
                 val fps = governor.targetFps
                 val mode = governor.mode
+                val at = location.current()
                 analysisExecutor.execute {
                     stats?.onHealth(h)
                     logger?.logHealth(
-                        h, l.fps, l.inferMs, l.luma, l.facesNow, l.ots, l.viewers, l.positive, lens, zoom, bag, fps, mode,
+                        h, l.fps, l.inferMs, l.luma, l.facesNow, l.ots, l.viewers, l.positive, lens, zoom, bag, fps, mode, at,
                     )
                 }
             }
+            // Location turned on in the phone's settings mid-session: pick it up within half a minute.
+            if (sessionActive && !location.running && tick % 30 == 0) location.start()
+            if (sessionActive) location.tick()
             renderStats(h)
             main.postDelayed(this, 1000)
         }
@@ -566,12 +592,13 @@ class MainActivity : ComponentActivity() {
         btnLens.text = if (lensLabel == "wide") "Wide lens" else "Main lens"
         diag.text = String.format(
             Locale.US,
-            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f · %s\n%s · %d fps target %s\n%s · %s · heat %s",
+            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f · %s\n%s · %d fps target %s\n%s · %s · heat %s\n%s",
             l.facesNow, l.facingNow, l.idFixes,
             l.fps, l.inferMs, l.luma, faceModel?.let { "face model ${it.inferenceMs} ms" } ?: "no face model",
             governor.mode, governor.targetFps, cameraFps.let { if (it.isEmpty()) "" else "· $it" },
             lens, if (calibK != null) "distance set" else "no distance cal.",
             DeviceHealth.thermalName(h.thermalStatus),
+            location.statusText(sessionActive),
         )
 
         if (bagMode) {
@@ -582,6 +609,13 @@ class MainActivity : ComponentActivity() {
                 l.ots, l.positive, l.male, l.female, h.batteryPct, temp, uploadText(),
             )
         }
+    }
+
+    /** Asks for location once per launch; Android itself stops asking after the user refuses twice. */
+    private fun askLocation() {
+        if (locationAsked || location.hasPermission()) return
+        locationAsked = true
+        requestLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     private fun showMessage(text: String) {

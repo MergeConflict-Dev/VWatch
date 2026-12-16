@@ -412,3 +412,98 @@ def test_age_mix_adds_up_probabilities(client, bag):
 def test_empty_period_has_every_age_band(client):
     s = stats(client, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)
     assert s["viewers_by_age"] == {b: 0 for b in ["under_20", "20_29", "30_39", "40_49", "50_plus"]}
+
+
+# ------------------------------------------------------------------ location
+
+# Two spots in Bengaluru: Phoenix Marketcity and Forum Mall, several km apart.
+MALL_A = (12.9975, 77.6959)
+MALL_B = (12.9345, 77.6113)
+
+
+def at(row, place):
+    return row | {"lat": place[0], "lon": place[1]}
+
+
+def health(time_ms, place=None, session="s1"):
+    h = {"session_id": session, "time_ms": time_ms, "battery_pct": 80}
+    return at(h, place) if place else h
+
+
+def test_places_group_people_and_time_by_square(client, bag):
+    near_a = (MALL_A[0] + 0.0002, MALL_A[1] - 0.0003)  # ~40 m away: same square
+    tracks = [
+        at(track(1, DAY0, viewer=True, facing=1500, gender="male"), MALL_A),
+        at(track(2, DAY0 + 1000, viewer=True, facing=1500, positive=True, gender="female"), near_a),
+        at(track(3, DAY0 + 2000), MALL_A),
+        at(track(4, DAY0 + 3000, viewer=True, facing=1500), MALL_B),
+        track(5, DAY0 + 4000),  # no location fix
+    ]
+    samples = [health(DAY0 + i * 10_000, MALL_A) for i in range(12)]       # 2 minutes at mall A
+    samples += [health(DAY0 + 200_000 + i * 10_000, MALL_B) for i in range(3)]  # 30 s at mall B
+    samples += [health(DAY0 + 300_000 + i * 10_000, (13.0, 77.6)) for i in range(6)]  # walked past, nobody seen
+    samples += [health(DAY0 + 400_000)]  # no fix
+    r = client.post("/v1/ingest", json={"tracks": tracks, "health": samples}, headers=auth(bag))
+    assert r.status_code == 200 and r.json()["accepted_health"] == len(samples)
+
+    p = stats(client, "places", from_ms=DAY0, to_ms=DAY0 + HOUR)
+    assert (p["located_ots"], p["total_ots"], p["cell_deg"]) == (4, 5, 0.001)
+    a, b, walk = p["places"]
+    assert (a["lat"], a["lon"]) == (12.998, 77.696)
+    assert (a["ots"], a["viewers"], a["positive_reactions"], a["male_viewers"], a["female_viewers"], a["minutes"]) \
+        == (3, 2, 1, 1, 1, 2.0)
+    assert (b["ots"], b["viewers"], b["minutes"]) == (1, 1, 0.5)
+    assert (walk["lat"], walk["lon"], walk["ots"], walk["minutes"]) == (13.0, 77.6, 0, 1.0)
+
+
+def test_places_follow_bag_and_time_filters(client, bag):
+    other = client.post("/v1/admin/devices", json={"device_id": "bag-002", "name": "Bag 2"},
+                        headers=auth(ADMIN)).json()["api_key"]
+    client.post("/v1/ingest", json={"tracks": [at(track(1, DAY0), MALL_A)]}, headers=auth(bag))
+    client.post("/v1/ingest", json={"tracks": [at(track(1, DAY0), MALL_B), at(track(2, DAY0 + 2 * HOUR), MALL_B)]},
+                headers=auth(other))
+    mine = stats(client, "places", from_ms=DAY0, to_ms=DAY0 + HOUR, device_id="bag-001")
+    assert [(x["lat"], x["ots"]) for x in mine["places"]] == [(12.998, 1)]
+    hour = stats(client, "places", from_ms=DAY0, to_ms=DAY0 + HOUR)
+    assert sorted(x["ots"] for x in hour["places"]) == [1, 1] and hour["total_ots"] == 2
+    assert client.get("/v1/stats/places", params={"from_ms": DAY0, "to_ms": DAY0 + HOUR}).status_code == 401
+
+
+def test_empty_places(client):
+    assert stats(client, "places", from_ms=DAY0, to_ms=DAY0 + HOUR) == {
+        "from_ms": DAY0, "to_ms": DAY0 + HOUR, "cell_deg": 0.001, "places": [], "located_ots": 0, "total_ots": 0}
+
+
+@pytest.mark.parametrize("bad", [{"lat": 12.9}, {"lon": 77.6}, {"lat": 91, "lon": 77.6}, {"lat": 12.9, "lon": 181}])
+def test_bad_locations_are_rejected(client, bag, bad):
+    assert client.post("/v1/ingest", json={"tracks": [track(1, DAY0) | bad]}, headers=auth(bag)).status_code == 422
+    assert client.post("/v1/ingest", json={"health": [health(DAY0) | bad]}, headers=auth(bag)).status_code == 422
+
+
+def test_map_library_is_served(client):
+    assert client.get("/vendor/leaflet/leaflet.js").status_code == 200
+    assert client.get("/vendor/leaflet/leaflet.css").status_code == 200
+    assert client.get("/vendor/leaflet/nothing.js").status_code == 404
+
+
+def test_old_database_gains_location_columns(tmp_path):
+    """Health samples stored before locations existed keep working; new ones carry a place."""
+    import sqlalchemy as sa
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    engine = make_engine(url)
+    with engine.begin() as conn:
+        conn.execute(sa.text(
+            "CREATE TABLE health_samples (id INTEGER PRIMARY KEY, device_id VARCHAR(64), session_id VARCHAR(64), "
+            "time_ms BIGINT, battery_pct INTEGER, charging BOOLEAN, battery_temp_c FLOAT, thermal_status VARCHAR(16), "
+            "thermal_headroom FLOAT, fps FLOAT, mean_luma FLOAT, CONSTRAINT uq_health UNIQUE (device_id, time_ms))"))
+        conn.execute(sa.text(f"INSERT INTO health_samples (device_id, session_id, time_ms) VALUES ('bag-001','s0',{DAY0})"))
+    engine.dispose()
+    settings = Settings(database_url=url, admin_token=ADMIN, read_token=READ, enroll_token=ENROLL)
+    with TestClient(create_app(settings)) as c:
+        key = c.post("/v1/admin/devices", json={"device_id": "bag-001", "name": "Bag 1"},
+                     headers=auth(ADMIN)).json()["api_key"]
+        assert c.post("/v1/ingest", json={"health": [health(DAY0 + 10_000, MALL_A)]},
+                      headers=auth(key)).status_code == 200
+        [p] = stats(c, "places", from_ms=DAY0, to_ms=DAY0 + HOUR)["places"]
+        assert (p["lat"], p["minutes"]) == (12.998, 0.2)

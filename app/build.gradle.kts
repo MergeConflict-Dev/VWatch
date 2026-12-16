@@ -25,8 +25,8 @@ android {
         applicationId = "com.vwatch.audience"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6-auto"
+        versionCode = 7
+        versionName = "0.7-map"
         // Release builds talk to the server over HTTPS only.
         manifestPlaceholders["cleartext"] = "false"
         // Bag phones are 64-bit ARM. ONNX Runtime alone is 25-45 MB per CPU type, so ship only this one.

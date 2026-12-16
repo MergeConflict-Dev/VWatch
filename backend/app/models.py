@@ -1,6 +1,6 @@
 """
 Database tables. Everything stored is anonymous: counts, durations, angles,
-distances and device health. No images, face data or personal identifiers.
+distances, device health and the bag's rough location. No images, face data or personal identifiers.
 """
 from sqlalchemy import BigInteger, Boolean, Float, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -72,6 +72,10 @@ class TrackEvent(Base):
     age_p_30_39: Mapped[float | None] = mapped_column(Float, nullable=True)
     age_p_40_49: Mapped[float | None] = mapped_column(Float, nullable=True)
     age_p_50_plus: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Where the bag was when this person passed: the phone's latest location fix (about
+    # 50-100 m accurate, rounded to 4 decimals). None when the phone had no recent fix.
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lon: Mapped[float | None] = mapped_column(Float, nullable=True)
     received_ms: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -95,3 +99,6 @@ class HealthSample(Base):
     thermal_headroom: Mapped[float | None] = mapped_column(Float, nullable=True)
     fps: Mapped[float | None] = mapped_column(Float, nullable=True)
     mean_luma: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Where the bag was (same as TrackEvent.lat/lon): gives time spent per place.
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lon: Mapped[float | None] = mapped_column(Float, nullable=True)

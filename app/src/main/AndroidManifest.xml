@@ -5,6 +5,14 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- Where the bag is during a session, for the dashboard map: one balanced-power reading a
+         minute (Wi-Fi and mobile towers), only while a session runs. Never in the background. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+
     <!-- Network is used only to send anonymous counts to the VWatch server set in the app.
          Nothing is sent until a server address and bag key are entered. -->
     <uses-permission android:name="android.permission.INTERNET" />

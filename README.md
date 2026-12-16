@@ -7,7 +7,7 @@ An Android app that sits in the ad bag, watches the street through the rear came
 - **Positive reactions:** viewers who smiled.
 - **Male / female and age mix:** estimates from one small model that runs on the phone. Age bands: under 20, 20–29, 30–39, 40–49, 50+. People the model cannot judge (side-on, small or blurred faces) are counted but left unestimated.
 
-It also logs battery, heat and frame rate. Phase 0 answers three questions before we build the full product:
+It also logs battery, heat, frame rate and, during a session, roughly where the bag is (for the dashboard map). Phase 0 answers three questions before we build the full product:
 
 1. How far away are faces detected?
 2. Does the phone survive a 4-hour shift in a closed bag?
@@ -25,7 +25,8 @@ The backend that receives bag uploads and serves the live dashboard is in [backe
 - The app uploads only the same anonymous numbers it logs, and only to the VWatch server. A newly installed release build registers itself there as a bag (see [Uploading](#uploading-to-the-server)); **Server → Turn off** stops all uploading.
 - ML Kit's own usage reporting to Google is disconnected in the manifest, and ONNX Runtime's usage reporting is removed in the manifest and switched off in code, so the VWatch server is the only place data goes.
 - Release builds talk to the server over HTTPS only. Debug builds also allow plain http, for a test server on a laptop.
-- Logs hold only numbers: times, durations, head angles, face size in pixels, estimated distance, sharpness, smile score, male/female and age-band estimates, battery and heat. Nothing in them can identify a person.
+- Logs hold only numbers: times, durations, head angles, face size in pixels, estimated distance, sharpness, smile score, male/female and age-band estimates, battery and heat. Nothing in them can identify a person who walks past.
+- **Location is the bag's, not the passers-by's.** During a session the phone takes one rough location reading a minute (Wi-Fi and mobile towers, 50–100 m) and attaches it to that minute's records; there is no location tracking outside a session or in the background. Because it shows where the person carrying the bag went during their shift, tell bag carriers it is recorded. Denying the location permission turns it off; counting still works.
 - The face model reads a small 96×96 face crop in memory and gives six numbers (how likely the face is male, and how likely each age band is); the crop is overwritten by the next face. Only the averaged result per person is kept.
 
 ## Build and install
@@ -92,6 +93,8 @@ It prints, for each session:
 | --- | --- | --- |
 | `tracks.csv` | person-track, written when the face leaves | `duration_ms`, `facing_ms`, `is_viewer`, `positive_reaction`, `min_distance_m` (closest), `max_distance_m` (first seen), `mean_abs_yaw`, `mean_sharpness` |
 | `health.csv` | 10 seconds | `battery_pct`, `battery_temp_c`, `thermal_status`, `thermal_headroom` (1.0 = throttling), `analysis_fps`, `avg_inference_ms`, `mean_luma` (light level) |
+
+Both files end with `lat`, `lon` (4 decimals) and `location_accuracy_m`, empty when there was no usable reading.
 | `summary.txt` | session | totals, average fps, battery drop per hour, worst thermal state |
 
 ## Uploading to the server
@@ -111,6 +114,12 @@ Sessions recorded while uploading was turned off stay on the phone only (CSV fil
 ## Tuning
 
 All thresholds are in [Config.kt](app/src/main/java/com/vwatch/audience/Config.kt): frame rate (15 fps), facing angles (±20°), view dwell (1 s), track timeout (1.5 s), minimum face size and smile threshold. Change them after Phase 0 based on the data.
+
+### Location
+
+[LocationTracker.kt](app/src/main/java/com/vwatch/audience/LocationTracker.kt) runs only between **Start session** and **Stop session**. It asks Android for one reading a minute at "balanced power" accuracy, which uses Wi-Fi and mobile towers instead of keeping GPS on, so the extra heat and battery use are small next to the camera. It works indoors in malls, where GPS often fails. A reading is attached to records while it is under 5 minutes old and better than 500 m. An "approximate location" grant (about 2 km) is too rough, so the app asks for precise location. The diagnostics panel shows the last reading, e.g. `location ±40 m · 25 s ago · fused`.
+
+The app asks for the permission once at start ("While using the app" is enough). If it was refused, allow it in **Settings → Apps → VWatch → Permissions → Location**.
 
 ### Heat and power
 

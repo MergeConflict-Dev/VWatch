@@ -25,6 +25,10 @@ ADDED_COLUMNS = [
     ("track_events", "age_p_40_49", "FLOAT"),
     ("track_events", "age_p_50_plus", "FLOAT"),
     ("devices", "install_id", "VARCHAR(64)"),
+    ("track_events", "lat", "FLOAT"),
+    ("track_events", "lon", "FLOAT"),
+    ("health_samples", "lat", "FLOAT"),
+    ("health_samples", "lon", "FLOAT"),
 ]
 # Indexes on added columns. IF NOT EXISTS works on SQLite and Postgres.
 ADDED_INDEXES = [
