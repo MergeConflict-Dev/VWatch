@@ -36,7 +36,7 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
         health.write(
             "session_id,time,time_ms,battery_pct,charging,battery_temp_c,thermal_status,thermal_headroom," +
                 "analysis_fps,avg_inference_ms,mean_luma,faces_now,ots_total,viewers_total,positive_total," +
-                "lens,zoom_ratio,bag_mode\n"
+                "lens,zoom_ratio,bag_mode,target_fps,rate_mode\n"
         )
         tracks.flush()
         health.flush()
@@ -67,13 +67,14 @@ class SessionLogger(val dir: File, private val sessionId: String, private val ou
     fun logHealth(
         h: DeviceHealth.Snapshot, fps: Double, avgInferenceMs: Double, meanLuma: Double,
         facesNow: Int, ots: Int, viewers: Int, positive: Int, lens: String, zoom: Float, bagMode: Boolean,
+        targetFps: Int, rateMode: String,
     ) {
         health.write(
             listOf(
                 sessionId, iso.format(Date(h.timeMs)), h.timeMs, h.batteryPct, h.charging, fmt(h.batteryTempC),
                 DeviceHealth.thermalName(h.thermalStatus), h.thermalHeadroom?.let { fmt(it) } ?: "",
                 fmt(fps), fmt(avgInferenceMs), fmt(meanLuma), facesNow, ots, viewers, positive,
-                lens, fmt(zoom), bagMode,
+                lens, fmt(zoom), bagMode, targetFps, rateMode,
             ).joinToString(",") + "\n"
         )
         health.flush()

@@ -130,10 +130,14 @@ def analyze(session: Path):
     if health:
         times = [num(h["time_ms"]) for h in health]
         hours = (times[-1] - times[0]) / 3_600_000 if len(times) > 1 else 0
-        fps = [num(h["analysis_fps"]) or 0 for h in health]
+        # From app 0.5 the frame rate drops on purpose when nobody is in view or the phone is hot
+        # (rate_mode). Judge speed only on samples at full rate, and report time in each mode.
+        modes = Counter(h.get("rate_mode") or "full" for h in health)
+        full = [h for h in health if (h.get("rate_mode") or "full") == "full"] or health
+        fps = [num(h["analysis_fps"]) or 0 for h in full]
         temps = [v for v in (num(h["battery_temp_c"]) for h in health) if v is not None]
         worst = max((h["thermal_status"] for h in health), key=lambda s: THERMAL_ORDER.index(s) if s in THERMAL_ORDER else 0)
-        n = max(1, len(health) // 6)  # first and last sixth of the session
+        n = max(1, len(fps) // 6)  # first and last sixth of the session
         fps_start, fps_end = statistics.mean(fps[:n]), statistics.mean(fps[-n:])
         unplugged = [h for h in health if h["charging"] == "false"]
         drain = None
@@ -144,9 +148,13 @@ def analyze(session: Path):
         print(f"Device     {hours:.1f} h logged | fps start {fps_start:.1f} -> end {fps_end:.1f}"
               f" | max battery {fmt(max(temps) if temps else None, ' C')} | worst thermal {worst}"
               f" | drain {fmt(drain, ' %/h')}")
+        if "rate_mode" in health[0]:
+            print("Rate modes " + " | ".join(f"{m} {100 * c / len(health):.0f}%" for m, c in modes.most_common())
+                  + "  (idle = nobody in view; warm/hot/critical = slowed down for heat)")
         if hours >= GATE_HOURS:
             heat_ok = (THERMAL_ORDER.index(worst) <= THERMAL_ORDER.index(GATE_WORST_THERMAL)
-                       and fps_end >= GATE_MIN_FPS)
+                       and fps_end >= GATE_MIN_FPS
+                       and modes["hot"] + modes["critical"] == 0)
 
     def verdict(ok):
         return "PASS" if ok else ("not enough data" if ok is None else "FAIL")

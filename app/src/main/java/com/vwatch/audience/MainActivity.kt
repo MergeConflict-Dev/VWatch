@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Range
 import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -22,8 +23,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.util.Log
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
@@ -119,6 +122,12 @@ class MainActivity : ComponentActivity() {
     private var sessionStartMs = 0L
     private var lastSessionDir: File? = null
     private var tick = 0
+
+    /** Slows analysis when nobody is in view or the phone heats up. */
+    private val governor = FrameRateGovernor()
+
+    /** Camera frame-rate range in use, for the diagnostics panel ("" = camera default). */
+    private var cameraFps = ""
 
     private data class Live(
         val facesNow: Int = 0,
@@ -269,15 +278,18 @@ class MainActivity : ComponentActivity() {
                 )
             )
             .build()
+        val fpsRange = cameraFpsRange(provider)
         val a = ImageAnalysis.Builder()
             .setResolutionSelector(analysisSelector)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setTargetRotation(analysisRotation)
+            .also { b -> fpsRange?.let { capFps(b, it) } }
             .build()
         val fa = analyzer ?: FaceAnalyzer(
             analysisExecutor, ::onFrame,
-            faceModel = { faceModel },
+            faceModel = { faceModel.takeIf { governor.faceModelAllowed } },
             wantsReading = { id -> tracker.wantsReading(id) },
+            intervalMs = { governor.intervalMs },
         ).also { analyzer = it }
         a.setAnalyzer(analysisExecutor, fa)
         analysis = a
@@ -287,7 +299,9 @@ class MainActivity : ComponentActivity() {
             val previewSelector = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                 .build()
-            useCases += Preview.Builder().setResolutionSelector(previewSelector).build().also {
+            useCases += Preview.Builder().setResolutionSelector(previewSelector)
+                .also { b -> fpsRange?.let { capFps(b, it) } }
+                .build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
         }
@@ -327,6 +341,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun lensToOpen(): RearLens? = if (wideLens) wideCam ?: mainCam else mainCam
+
+    /**
+     * The frame-rate range to ask the camera for, so it makes about [Config.TARGET_FPS]
+     * frames a second instead of 30 that would mostly be dropped. Null = camera default.
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun cameraFpsRange(provider: ProcessCameraProvider): Range<Int>? {
+        val infos = provider.availableCameraInfos
+        val id = lensToOpen()?.id
+        val info = infos.firstOrNull { Camera2CameraInfo.from(it).cameraId == id }
+            ?: runCatching { CameraSelector.DEFAULT_BACK_CAMERA.filter(infos).firstOrNull() }.getOrNull()
+            ?: return null
+        val ranges = Camera2CameraInfo.from(info)
+            .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.map { it.lower to it.upper }.orEmpty()
+        val pick = FrameRateGovernor.pickFpsRange(ranges, Config.TARGET_FPS)
+        Log.i(TAG, "Camera fps ranges $ranges; using $pick")
+        cameraFps = pick?.let { "cam ${it.first}-${it.second} fps" } ?: ""
+        return pick?.let { Range(it.first, it.second) }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun <T> capFps(builder: androidx.camera.core.ExtendableBuilder<T>, range: Range<Int>) {
+        Camera2Interop.Extender(builder).setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+    }
 
     @OptIn(ExperimentalCamera2Interop::class)
     private fun selectorFor(lens: RearLens?): CameraSelector {
@@ -379,6 +418,7 @@ class MainActivity : ComponentActivity() {
                     f.trackingId, f.left, f.top, f.width, f.yaw, f.sharpness)
             })
         }
+        governor.onFrame(frame.timestampMs, frame.faces.count { it.sharpness >= Config.MIN_FACE_SHARPNESS })
         val ended = tracker.update(frame)
         stats?.onFrame(frame)
         logger?.let { lg -> ended.forEach { lg.logTrack(it, lensLabel) } }
@@ -457,14 +497,19 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             tick++
             val h = health.read()
+            governor.onThermal(h.thermalStatus, h.thermalHeadroom)
             if (sessionActive && tick % (Config.HEALTH_LOG_INTERVAL_MS / 1000).toInt() == 0) {
                 val l = live
                 val lens = lensLabel
                 val zoom = zoomRatio
                 val bag = bagMode
+                val fps = governor.targetFps
+                val mode = governor.mode
                 analysisExecutor.execute {
                     stats?.onHealth(h)
-                    logger?.logHealth(h, l.fps, l.inferMs, l.luma, l.facesNow, l.ots, l.viewers, l.positive, lens, zoom, bag)
+                    logger?.logHealth(
+                        h, l.fps, l.inferMs, l.luma, l.facesNow, l.ots, l.viewers, l.positive, lens, zoom, bag, fps, mode,
+                    )
                 }
             }
             renderStats(h)
@@ -516,9 +561,10 @@ class MainActivity : ComponentActivity() {
         btnLens.text = if (lensLabel == "wide") "Wide lens" else "Main lens"
         diag.text = String.format(
             Locale.US,
-            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f · %s\n%s · %s · heat %s",
+            "%d faces · %d facing · %d ID fixes\n%.1f fps · %.0f ms · light %.0f · %s\n%s · %d fps target %s\n%s · %s · heat %s",
             l.facesNow, l.facingNow, l.idFixes,
             l.fps, l.inferMs, l.luma, faceModel?.let { "face model ${it.inferenceMs} ms" } ?: "no face model",
+            governor.mode, governor.targetFps, cameraFps.let { if (it.isEmpty()) "" else "· $it" },
             lens, if (calibK != null) "distance set" else "no distance cal.",
             DeviceHealth.thermalName(h.thermalStatus),
         )

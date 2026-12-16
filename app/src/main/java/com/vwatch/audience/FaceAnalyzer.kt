@@ -15,7 +15,7 @@ import java.util.concurrent.Executor
 import kotlin.math.abs
 
 /**
- * Runs ML Kit face detection on camera frames, throttled to [Config.TARGET_FPS].
+ * Runs ML Kit face detection on camera frames, at the rate [intervalMs] allows.
  * Frames are processed in memory and released immediately: nothing is saved.
  */
 class FaceAnalyzer(
@@ -25,6 +25,8 @@ class FaceAnalyzer(
     private val faceModel: () -> FaceAttributes? = { null },
     /** Whether the person with this ML Kit ID still needs model readings. */
     private val wantsReading: (Int) -> Boolean = { false },
+    /** Minimum time between analysed frames, asked on every frame (it changes with heat and idle). */
+    private val intervalMs: () -> Long = { 1000L / Config.TARGET_FPS },
 ) : ImageAnalysis.Analyzer {
 
     private val detector: FaceDetector = FaceDetection.getClient(
@@ -38,13 +40,12 @@ class FaceAnalyzer(
             .build()
     )
 
-    private val minIntervalMs = 1000L / Config.TARGET_FPS
     private var lastProcessedMs = 0L
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(image: ImageProxy) {
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (nowElapsed - lastProcessedMs < minIntervalMs) {
+        if (nowElapsed - lastProcessedMs < intervalMs()) {
             image.close()
             return
         }

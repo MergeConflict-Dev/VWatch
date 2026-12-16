@@ -5,8 +5,25 @@ package com.vwatch.audience
  * measure real conditions and tune them before Phase 1.
  */
 object Config {
-    /** Frames analysed per second. Lower = cooler phone. Extra frames are dropped. */
+    /** Frames analysed per second while faces are around. The camera is also asked to run at this rate. */
     const val TARGET_FPS = 15
+
+    // ---- Heat and power (FrameRateGovernor) ----
+
+    /** With no face for [IDLE_AFTER_MS], analyse only this many frames a second. */
+    const val IDLE_FPS = 4
+    const val IDLE_AFTER_MS = 3000L
+
+    /** Frame rate caps as the phone heats up (Android thermal status moderate / severe / critical). */
+    const val WARM_FPS = 10
+    const val HOT_FPS = 6
+    const val CRITICAL_FPS = 3
+
+    /**
+     * Slow down early (as if warm) when Android's 10-second heat forecast reaches this.
+     * On that scale 1.0 = severe throttling; light is about 0.93 and moderate about 0.97.
+     */
+    const val HEADROOM_SLOWDOWN = 0.95f
 
     /** Requested analysis resolution (4:3). CameraX picks the closest supported size. */
     const val ANALYSIS_WIDTH = 640

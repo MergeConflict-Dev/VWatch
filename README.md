@@ -108,6 +108,22 @@ Sessions recorded while no server was set stay on the phone only (CSV files and 
 
 All thresholds are in [Config.kt](app/src/main/java/com/vwatch/audience/Config.kt): frame rate (15 fps), facing angles (±20°), view dwell (1 s), track timeout (1.5 s), minimum face size and smile threshold. Change them after Phase 0 based on the data.
 
+### Heat and power
+
+The phone works only as hard as it needs to ([FrameRateGovernor.kt](app/src/main/java/com/vwatch/audience/FrameRateGovernor.kt)):
+
+| Situation | Frames analysed per second | Male/female and age model |
+| --- | --- | --- |
+| Faces in view | 15 | on |
+| No face for 3 s ("idle") | 4, back to 15 on the next face | on |
+| Phone warm (Android thermal status moderate, or its 10-second forecast near it) | 10 | on |
+| Phone hot (severe) | 6 | paused |
+| Critical or worse | 3 | paused |
+
+- The camera itself is asked to run at 15 frames a second instead of 30, so it does not make frames that would be thrown away.
+- The mode and target rate show in the diagnostics panel and in `health.csv` (`target_fps`, `rate_mode`); `analyze_sessions.py` reports the share of time in each.
+- In the bag: charging while recording is the biggest heat source. Prefer a full battery, or a plain 5 V / 1 A charger with fast charging off; take the phone out of its case and keep it away from the LCD's own battery and board.
+
 ## Code map
 
 | File | Role |

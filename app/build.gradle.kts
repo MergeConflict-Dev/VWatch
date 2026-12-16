@@ -10,8 +10,8 @@ android {
         applicationId = "com.vwatch.audience"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4-age"
+        versionCode = 5
+        versionName = "0.5-cool"
         // Release builds talk to the server over HTTPS only.
         manifestPlaceholders["cleartext"] = "false"
         // Bag phones are 64-bit ARM. ONNX Runtime alone is 25-45 MB per CPU type, so ship only this one.
@@ -27,6 +27,9 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // Signed with the debug key for now, so a shared APK can be updated by the next one.
+            // Switch to a real upload key before any Play Store release.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
