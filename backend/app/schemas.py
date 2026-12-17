@@ -131,6 +131,14 @@ class DeviceOut(BaseModel):
     last_seen_ms: int | None
 
 
+class DeviceDeletedOut(BaseModel):
+    device_id: str
+    name: str
+    #: People counted by this bag, now removed from every total.
+    tracks_deleted: int
+    health_deleted: int
+
+
 class SummaryOut(BaseModel):
     from_ms: int
     to_ms: int

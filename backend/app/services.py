@@ -2,7 +2,7 @@
 import re
 import time
 
-from sqlalchemy import Integer, case, cast, distinct, func, select
+from sqlalchemy import Integer, case, cast, delete, distinct, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -86,6 +86,21 @@ def enroll(db: Session, install_id: str, model: str, max_auto_devices: int) -> s
             continue
         return schemas.DeviceKeyOut(device_id=device_id, name=f"{name} (auto)", api_key=api_key)
     raise RuntimeError("Could not pick a free bag ID")
+
+
+def delete_device(db: Session, device: Device) -> schemas.DeviceDeletedOut:
+    """
+    Remove a bag and everything it uploaded. Cannot be undone. Its key stops working, so a
+    phone still using it stops uploading; a reinstall would register it again as a new bag.
+    To stop a bag but keep its history, disable it instead.
+    """
+    tracks = db.execute(delete(TrackEvent).where(TrackEvent.device_id == device.id)).rowcount
+    health = db.execute(delete(HealthSample).where(HealthSample.device_id == device.id)).rowcount
+    out = schemas.DeviceDeletedOut(device_id=device.id, name=device.name,
+                                   tracks_deleted=tracks, health_deleted=health)
+    db.delete(device)
+    db.commit()
+    return out
 
 
 def device_out(d: Device) -> schemas.DeviceOut:

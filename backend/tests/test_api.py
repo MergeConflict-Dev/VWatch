@@ -106,6 +106,74 @@ def test_disabled_device_is_refused(client, bag):
     assert client.post("/v1/ingest", json={"tracks": []}, headers=auth(bag)).status_code == 403
 
 
+def test_disabled_bag_keeps_its_counts_and_can_be_enabled(client, bag):
+    client.post("/v1/ingest", json={"tracks": [track(1, DAY0)]}, headers=auth(bag))
+    client.patch("/v1/admin/devices/bag-001", json={"active": False}, headers=auth(ADMIN))
+    assert stats(client, "summary", from_ms=DAY0, to_ms=DAY0 + HOUR)["ots"] == 1
+    [b] = stats(client, "bags", from_ms=DAY0, to_ms=DAY0 + HOUR)
+    assert (b["active"], b["online"]) == (False, False)
+    client.patch("/v1/admin/devices/bag-001", json={"active": True}, headers=auth(ADMIN))
+    assert client.post("/v1/ingest", json={"tracks": []}, headers=auth(bag)).status_code == 200
+
+
+def test_delete_bag_removes_it_and_all_its_counts(client, bag):
+    other = client.post("/v1/admin/devices", json={"device_id": "bag-002", "name": "Bag 2"},
+                        headers=auth(ADMIN)).json()["api_key"]
+    health = [{"session_id": "s1", "time_ms": DAY0 + i * 10_000, "lat": 12.9716, "lon": 77.5946} for i in range(3)]
+    located = dict(track(1, DAY0), lat=12.9716, lon=77.5946)
+    client.post("/v1/ingest", json={"tracks": [located, track(2, DAY0, viewer=True, facing=900)], "health": health},
+                headers=auth(bag))
+    client.post("/v1/ingest", json={"tracks": [track(1, DAY0)]}, headers=auth(other))
+    window = {"from_ms": DAY0, "to_ms": DAY0 + HOUR}
+    assert stats(client, "summary", **window)["ots"] == 3
+
+    r = client.delete("/v1/admin/devices/bag-001", headers=auth(ADMIN))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"device_id": "bag-001", "name": "Bag 1", "tracks_deleted": 2, "health_deleted": 3}
+
+    assert stats(client, "summary", **window)["ots"] == 1
+    assert [b["device_id"] for b in stats(client, "bags", **window)] == ["bag-002"]
+    assert stats(client, "places", **window)["places"] == []
+    assert client.post("/v1/ingest", json={"tracks": []}, headers=auth(bag)).status_code == 401
+    assert client.post("/v1/ingest", json={"tracks": []}, headers=auth(other)).status_code == 200
+    assert client.delete("/v1/admin/devices/bag-001", headers=auth(ADMIN)).status_code == 404
+
+
+def test_only_admin_can_delete_a_bag(client, bag):
+    assert client.delete("/v1/admin/devices/bag-001").status_code == 401
+    assert client.delete("/v1/admin/devices/bag-001", headers=auth(READ)).status_code == 401
+    assert client.delete("/v1/admin/devices/bag-001", headers=auth(bag)).status_code == 401
+    assert len(client.get("/v1/admin/devices", headers=auth(ADMIN)).json()) == 1
+
+
+def test_deleted_phone_registers_again_as_a_new_bag(client):
+    first = enroll(client, PHONE_A).json()
+    client.delete(f"/v1/admin/devices/{first['device_id']}", headers=auth(ADMIN))
+    again = enroll(client, PHONE_A)
+    assert again.status_code == 200
+    assert client.post("/v1/ingest", json={"tracks": []}, headers=auth(first["api_key"])).status_code == 401
+    assert client.post("/v1/ingest", json={"tracks": []}, headers=auth(again.json()["api_key"])).status_code == 200
+
+
+def test_deleting_frees_a_self_registration_place(client):
+    ids = [enroll(client, f"{i:064x}").json()["device_id"] for i in range(MAX_AUTO)]
+    assert enroll(client, "f" * 64).status_code == 429
+    client.delete(f"/v1/admin/devices/{ids[0]}", headers=auth(ADMIN))
+    assert enroll(client, "f" * 64).status_code == 200
+
+
+def test_command_line_delete_needs_yes(tmp_path, capsys, monkeypatch):
+    from app import manage
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'cli.db'}")
+    assert manage.main(["create-device", "bag-009", "Spare"]) == 0
+    assert manage.main(["disable", "bag-009"]) == 0
+    assert manage.main(["delete-device", "bag-009"]) == 1
+    assert "cannot be undone" in capsys.readouterr().err
+    assert manage.main(["delete-device", "bag-009", "--yes"]) == 0
+    assert "Deleted bag-009" in capsys.readouterr().out
+    assert manage.main(["delete-device", "bag-009", "--yes"]) == 1
+
+
 def test_duplicate_device_id_conflicts(client, bag):
     r = client.post("/v1/admin/devices", json={"device_id": "bag-001", "name": "again"}, headers=auth(ADMIN))
     assert r.status_code == 409

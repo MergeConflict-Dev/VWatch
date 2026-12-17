@@ -172,6 +172,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.commit()
         return services.device_out(device)
 
+    @app.delete("/v1/admin/devices/{device_id}", response_model=schemas.DeviceDeletedOut,
+                tags=["admin"], dependencies=admin)
+    def delete_device(device_id: str, db: Db):
+        """
+        Remove a bag and all its counts, for every date. Cannot be undone. To stop a bag
+        but keep its history, set active to false instead.
+        """
+        return services.delete_device(db, get_device_or_404(db, device_id))
+
     @app.post("/v1/admin/devices/{device_id}/rotate-key", response_model=schemas.DeviceKeyOut,
               tags=["admin"], dependencies=admin)
     def rotate_key(device_id: str, db: Db):

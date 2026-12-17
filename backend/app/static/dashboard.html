@@ -143,6 +143,7 @@ tr:last-child td { border-bottom: 0; }
 .gate input { flex: 1; }
 .error { color: var(--critical); margin-top: 8px; min-height: 1.4em; }
 .hidden { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .filters .export { margin-left: auto; }
 
 /* ---- Map of places ---- */
@@ -171,6 +172,32 @@ tr:last-child td { border-bottom: 0; }
 :root[data-theme="dark"] #map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85); }
 .print-only { display: none; }
 
+/* ---- Managing bags (admin token only) ---- */
+.bags-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.unlock { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--wash); }
+.unlock p { margin: 0 0 4px; flex-basis: 100%; }
+.unlock input { flex: 1; min-width: 200px; }
+.unlock .error { flex-basis: 100%; margin: 0; min-height: 0; }
+.actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.actions button, .btn-small { padding: 3px 8px; font-size: 12px; }
+button.danger { background: var(--critical); border-color: var(--critical); color: #ffffff; }
+button.danger:hover { background: var(--critical); filter: brightness(0.92); }
+button.danger-text { color: var(--critical); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.danger:disabled:hover { filter: none; }
+.bags-msg { margin-top: 8px; min-height: 0; }
+.bags-msg:empty { display: none; }
+dialog.vw-dialog { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 12px; padding: 20px; max-width: 440px; width: calc(100% - 40px); box-shadow: 0 12px 40px rgba(0,0,0,0.25); }
+dialog.vw-dialog::backdrop { background: rgba(0,0,0,0.45); }
+dialog.vw-dialog h2 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+dialog.vw-dialog p { margin: 0 0 10px; }
+dialog.vw-dialog label { display: block; color: var(--text-secondary); margin: 12px 0 4px; }
+dialog.vw-dialog input { width: 100%; }
+dialog.vw-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+dialog.vw-dialog .error { margin: 8px 0 0; min-height: 0; }
+
 /* ---- PDF export: the browser's "Save as PDF", A4, always light ---- */
 @page { size: A4; margin: 12mm; }
 @media print {
@@ -182,7 +209,7 @@ tr:last-child td { border-bottom: 0; }
   }
   body.viz-root { background: #fff; font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   main { max-width: none; padding: 0; }
-  .filters, #gate, header.screen-head, #toggle-table, #chart-help, .tooltip { display: none !important; }
+  .filters, #gate, header.screen-head, #toggle-table, #chart-help, .tooltip, .manage-only, dialog { display: none !important; }
   .print-only { display: block; }
   .card { padding: 10px 14px; border-radius: 8px; break-inside: avoid; }
   .kpis { grid-template-columns: 1.3fr repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
@@ -356,13 +383,27 @@ tr:last-child td { border-bottom: 0; }
     </section>
 
     <section class="card bags">
-      <h2>Bags</h2>
-      <div class="muted small">Status now; counts for the selected period.</div>
+      <div class="bags-head">
+        <div>
+          <h2>Bags</h2>
+          <div class="muted small">Status now; counts for the selected period.</div>
+        </div>
+        <button type="button" class="btn-small manage-only" id="manage-toggle" aria-expanded="false">Manage bags</button>
+      </div>
+      <form id="unlock" class="unlock manage-only hidden">
+        <p class="small">Renaming, disabling or deleting bags needs the <strong>admin token</strong>. It is kept only until you close this tab.</p>
+        <input id="admin-token" type="password" autocomplete="off" aria-label="Admin token" placeholder="Admin token">
+        <button type="submit">Unlock</button>
+        <button type="button" id="unlock-cancel">Cancel</button>
+        <div id="unlock-error" class="error" role="alert"></div>
+      </form>
+      <div id="bags-msg" class="bags-msg small manage-only" role="status"></div>
       <div class="table-scroll">
         <table>
           <thead><tr><th>Bag</th><th>Status</th><th>Last upload</th><th class="num">Battery</th>
             <th class="num">Temperature</th><th>Heat</th><th class="num">Frame rate</th>
-            <th class="num">Opportunities</th><th class="num">Viewers</th></tr></thead>
+            <th class="num">Opportunities</th><th class="num">Viewers</th>
+            <th class="num manage-only hidden" id="actions-head"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="bags-body"></tbody>
         </table>
       </div>
@@ -370,10 +411,26 @@ tr:last-child td { border-bottom: 0; }
   </div>
 </main>
 
+<dialog id="bag-dialog" class="vw-dialog" aria-labelledby="dlg-title">
+  <form id="dlg-form" method="dialog">
+    <h2 id="dlg-title"></h2>
+    <div id="dlg-body"></div>
+    <label id="dlg-label" for="dlg-input"></label>
+    <input id="dlg-input" type="text" autocomplete="off" spellcheck="false">
+    <div id="dlg-error" class="error" role="alert"></div>
+    <div class="buttons">
+      <button type="button" id="dlg-cancel">Cancel</button>
+      <button type="submit" id="dlg-ok"></button>
+    </div>
+  </form>
+</dialog>
+
 <script src="/vendor/leaflet/leaflet.js"></script>
 <script>
 "use strict";
 const TOKEN_KEY = "vwatch.readToken";
+// The admin token lives only for this tab (sessionStorage), never next to the shared read token.
+const ADMIN_KEY = "vwatch.adminToken";
 const REFRESH_MS = 30_000;
 const DAY = 86_400_000;
 const BUCKET_MS = { "15m": 900_000, "1h": 3_600_000, "1d": DAY };
@@ -382,7 +439,7 @@ const nfCompact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumF
 const $ = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const state = { preset: "today", from: null, to: null, bag: "", bucket: "auto", showTable: false, data: null, hover: null, printing: false };
+const state = { preset: "today", from: null, to: null, bag: "", bucket: "auto", showTable: false, data: null, hover: null, printing: false, manage: false };
 let refreshTimer = null;
 
 // ------------------------------------------------------------------ helpers
@@ -569,8 +626,13 @@ function renderAge(s) {
 
 function renderBagFilter(bags) {
   const sel = $("bag");
-  const known = new Set([...sel.options].map((o) => o.value));
-  for (const b of bags) if (!known.has(b.device_id)) sel.append(el("option", { value: b.device_id }, b.name || b.device_id));
+  sel.replaceChildren(el("option", { value: "" }, "All bags"),
+    ...bags.map((b) => el("option", { value: b.device_id }, b.name || b.device_id)));
+  if (state.bag && !bags.some((b) => b.device_id === state.bag)) {
+    state.bag = "";  // the bag was deleted: show all bags instead
+    setTimeout(load);
+  }
+  sel.value = state.bag;
 }
 
 /** Smallest "nice" axis top (4 equal steps of 1, 2, 2.5 or 5 x 10^k) that covers v. */
@@ -741,7 +803,7 @@ function heatLevel(thermal) {
 function renderBags(bags) {
   const body = $("bags-body");
   if (!bags.length) {
-    body.replaceChildren(el("tr", {}, el("td", { colspan: 9, class: "muted" }, "No bags registered yet.")));
+    body.replaceChildren(el("tr", {}, el("td", { colspan: state.manage ? 10 : 9, class: "muted" }, "No bags registered yet.")));
     return;
   }
   body.replaceChildren(...bags.map((b) => {
@@ -761,8 +823,172 @@ function renderBags(bags) {
       el("td", {}, heat),
       el("td", { class: "num" }, b.fps == null ? "–" : b.fps.toFixed(1)),
       el("td", { class: "num" }, fmtCount(b.ots)),
-      el("td", { class: "num" }, fmtCount(b.viewers)));
+      el("td", { class: "num" }, fmtCount(b.viewers)),
+      ...(state.manage ? [el("td", { class: "manage-only" }, bagActions(b))] : []));
   }));
+}
+
+// ------------------------------------------------------------ manage bags
+function adminToken() { return sessionStorage.getItem(ADMIN_KEY); }
+
+async function adminApi(method, path, body) {
+  const r = await fetch(new URL(path, location.origin), {
+    method,
+    headers: { Authorization: `Bearer ${adminToken()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) {
+    lockManage("That admin token is no longer accepted. Enter it again.");
+    const e = new Error("unauthorized"); e.unauthorized = true; throw e;
+  }
+  if (!r.ok) throw new Error(r.status === 404 ? "That bag no longer exists." : `Server error ${r.status}`);
+  return r.json();
+}
+
+function setManage(on) {
+  state.manage = on;
+  $("manage-toggle").textContent = on ? "Done" : "Manage bags";
+  $("manage-toggle").setAttribute("aria-expanded", String(on));
+  $("actions-head").classList.toggle("hidden", !on);
+  if (state.data) renderBags(state.data.bags);
+}
+function showUnlock(message = "") {
+  $("unlock").classList.remove("hidden");
+  $("unlock-error").textContent = message;
+  $("admin-token").value = "";
+  $("admin-token").focus();
+  $("manage-toggle").setAttribute("aria-expanded", "true");
+}
+function hideUnlock() {
+  $("unlock").classList.add("hidden");
+  $("manage-toggle").setAttribute("aria-expanded", String(state.manage));
+}
+function lockManage(message) {
+  sessionStorage.removeItem(ADMIN_KEY);
+  setManage(false);
+  showUnlock(message);
+}
+function bagMessage(text) { $("bags-msg").textContent = text; }
+
+/** True if the token is the admin token. Admin endpoints answer 401 to anything else. */
+async function isAdminToken(token) {
+  if (!token) return false;
+  const r = await fetch(new URL("/v1/admin/devices", location.origin), { headers: { Authorization: `Bearer ${token}` } });
+  return r.ok;
+}
+
+async function onManageToggle() {
+  if (state.manage) { setManage(false); bagMessage(""); return; }
+  if (!$("unlock").classList.contains("hidden")) { hideUnlock(); return; }
+  // Someone who signed in with the admin token itself need not type it again.
+  for (const t of [adminToken(), localStorage.getItem(TOKEN_KEY)]) {
+    if (t && await isAdminToken(t)) { sessionStorage.setItem(ADMIN_KEY, t); setManage(true); return; }
+  }
+  sessionStorage.removeItem(ADMIN_KEY);
+  showUnlock();
+}
+
+async function onUnlock(e) {
+  e.preventDefault();
+  const token = $("admin-token").value.trim();
+  if (!token) return;
+  if (!(await isAdminToken(token))) { $("unlock-error").textContent = "That is not the admin token."; return; }
+  sessionStorage.setItem(ADMIN_KEY, token);
+  $("admin-token").value = "";
+  hideUnlock();
+  setManage(true);
+}
+
+function bagActions(b) {
+  const label = b.name || b.device_id;
+  const rename = el("button", { type: "button", "aria-label": `Rename ${label}` }, "Rename");
+  rename.addEventListener("click", () => renameBag(b));
+  const toggle = el("button", { type: "button", "aria-label": `${b.active ? "Disable" : "Enable"} ${label}` },
+    b.active ? "Disable" : "Enable");
+  toggle.addEventListener("click", () => setBagActive(b, !b.active, toggle));
+  const del = el("button", { type: "button", class: "danger-text", "aria-label": `Delete ${label}` }, "Delete…");
+  del.addEventListener("click", () => deleteBag(b));
+  return el("div", { class: "actions" }, rename, toggle, del);
+}
+
+async function setBagActive(b, active, button) {
+  button.disabled = true;
+  try {
+    await adminApi("PATCH", `/v1/admin/devices/${encodeURIComponent(b.device_id)}`, { active });
+    bagMessage(active
+      ? `${b.device_id} enabled. The phone starts uploading again the next time its app is opened.`
+      : `${b.device_id} disabled. It can no longer upload; its counts stay in the dashboard. Enable it to undo.`);
+    await load();
+  } catch (e) {
+    if (!e.unauthorized) bagMessage(`Could not change ${b.device_id}: ${e.message}`);
+    button.disabled = false;
+  }
+}
+
+/**
+ * One reusable dialog. `confirmText`, when given, must be typed exactly before OK is allowed.
+ * `run(value)` does the work; a thrown error is shown in the dialog and it stays open.
+ */
+function openDialog({ title, body, label, value = "", confirmText = null, ok, danger = false, run }) {
+  const dlg = $("bag-dialog"), input = $("dlg-input"), okBtn = $("dlg-ok");
+  $("dlg-title").textContent = title;
+  $("dlg-body").replaceChildren(...body.map((t) => el("p", {}, t)));
+  $("dlg-label").textContent = label;
+  $("dlg-error").textContent = "";
+  input.value = value;
+  okBtn.textContent = ok;
+  okBtn.className = danger ? "danger" : "";
+  const valid = () => (confirmText == null ? input.value.trim().length > 0 : input.value.trim() === confirmText);
+  okBtn.disabled = !valid();
+  input.oninput = () => { okBtn.disabled = !valid(); $("dlg-error").textContent = ""; };
+  $("dlg-form").onsubmit = async (e) => {
+    e.preventDefault();
+    if (!valid()) return;
+    okBtn.disabled = true;
+    try {
+      await run(input.value.trim());
+      dlg.close();
+    } catch (err) {
+      if (err.unauthorized) { dlg.close(); return; }
+      $("dlg-error").textContent = err.message;
+      okBtn.disabled = false;
+    }
+  };
+  $("dlg-cancel").onclick = () => dlg.close();
+  dlg.showModal();
+  input.focus();
+  input.select();
+}
+
+function renameBag(b) {
+  openDialog({
+    title: `Rename ${b.device_id}`,
+    body: ["The name shows in the dashboard, the bag filter and PDF reports. The bag ID stays the same."],
+    label: "Name", value: b.name || "", ok: "Save",
+    run: async (name) => {
+      if (name.length > 128) throw new Error("Use 128 characters or fewer.");
+      await adminApi("PATCH", `/v1/admin/devices/${encodeURIComponent(b.device_id)}`, { name });
+      bagMessage(`${b.device_id} renamed to “${name}”.`);
+      await load();
+    },
+  });
+}
+
+function deleteBag(b) {
+  openDialog({
+    title: `Delete ${b.device_id}?`,
+    body: [
+      `${b.name || b.device_id} and everything it counted, on every date, will be removed from the dashboard and reports. This cannot be undone.`,
+      "If the phone is still in use it stops uploading. To stop it but keep its counts, disable it instead.",
+    ],
+    label: `Type ${b.device_id} to confirm`, confirmText: b.device_id, ok: "Delete bag", danger: true,
+    run: async () => {
+      const out = await adminApi("DELETE", `/v1/admin/devices/${encodeURIComponent(b.device_id)}`);
+      bagMessage(`Deleted ${out.device_id}: ${fmtCount(out.tracks_deleted)} people counts removed.`);
+      if (state.bag === out.device_id) state.bag = "";
+      await load();
+    },
+  });
 }
 
 // ------------------------------------------------------------------ places
@@ -942,6 +1168,10 @@ function start() {
 }
 function signOut(message = "") {
   localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(ADMIN_KEY);
+  setManage(false);
+  hideUnlock();
+  bagMessage("");
   clearInterval(refreshTimer);
   $("app").classList.add("hidden");
   $("gate").classList.remove("hidden");
@@ -962,6 +1192,9 @@ $("toggle-table").addEventListener("click", (e) => {
   $("chart-table-wrap").classList.toggle("hidden", !state.showTable);
 });
 $("signout").addEventListener("click", () => signOut());
+$("manage-toggle").addEventListener("click", onManageToggle);
+$("unlock").addEventListener("submit", onUnlock);
+$("unlock-cancel").addEventListener("click", hideUnlock);
 $("gate-form").addEventListener("submit", (e) => {
   e.preventDefault();
   localStorage.setItem(TOKEN_KEY, $("gate-token").value.trim());
