@@ -2,7 +2,7 @@
 import re
 import time
 
-from sqlalchemy import Integer, case, cast, delete, distinct, func, select
+from sqlalchemy import Integer, case, cast, distinct, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -88,24 +88,24 @@ def enroll(db: Session, install_id: str, model: str, max_auto_devices: int) -> s
     raise RuntimeError("Could not pick a free bag ID")
 
 
-def delete_device(db: Session, device: Device) -> schemas.DeviceDeletedOut:
+def set_removed(device: Device, removed: bool) -> None:
     """
-    Remove a bag and everything it uploaded. Cannot be undone. Its key stops working, so a
-    phone still using it stops uploading; a reinstall would register it again as a new bag.
-    To stop a bag but keep its history, disable it instead.
+    Remove a bag: it leaves the bag list and can no longer upload or re-register, but nothing
+    it counted is deleted, so totals, reports and the map stay the same. Restoring brings it
+    back as an active bag. The caller commits.
     """
-    tracks = db.execute(delete(TrackEvent).where(TrackEvent.device_id == device.id)).rowcount
-    health = db.execute(delete(HealthSample).where(HealthSample.device_id == device.id)).rowcount
-    out = schemas.DeviceDeletedOut(device_id=device.id, name=device.name,
-                                   tracks_deleted=tracks, health_deleted=health)
-    db.delete(device)
-    db.commit()
-    return out
+    if removed:
+        device.removed_ms = device.removed_ms or now_ms()
+        device.active = False
+    else:
+        device.removed_ms = None
+        device.active = True
 
 
 def device_out(d: Device) -> schemas.DeviceOut:
     return schemas.DeviceOut(
-        device_id=d.id, name=d.name, active=d.active, created_ms=d.created_ms, last_seen_ms=d.last_seen_ms
+        device_id=d.id, name=d.name, active=d.active, removed=d.removed_ms is not None,
+        created_ms=d.created_ms, last_seen_ms=d.last_seen_ms
     )
 
 
@@ -345,6 +345,7 @@ def bag_status(db: Session, from_ms: int, to_ms: int, online_window_s: int) -> l
                 device_id=d.id,
                 name=d.name,
                 active=d.active,
+                removed=d.removed_ms is not None,
                 online=d.active and d.last_seen_ms is not None and now - d.last_seen_ms <= online_window_s * 1000,
                 last_seen_ms=d.last_seen_ms,
                 battery_pct=d.last_battery_pct,

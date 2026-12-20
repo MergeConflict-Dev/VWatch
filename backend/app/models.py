@@ -23,6 +23,9 @@ class Device(Base):
     #: Set when the phone registered itself: a hash of the phone's app-specific ID, so a
     #: reinstall on the same phone gets the same bag back. Null for bags made by an admin.
     install_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: When the bag was removed, or None. A removed bag is hidden from the bag list and can't
+    #: upload, but everything it counted stays in the totals. Bags are never deleted.
+    removed_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     # Latest state, updated on every upload, for the bag status table.
     last_seen_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

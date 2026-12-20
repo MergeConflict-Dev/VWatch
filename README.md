@@ -99,7 +99,7 @@ Both files end with `lat`, `lon` (4 decimals) and `location_accuracy_m`, empty w
 
 ## Uploading to the server
 
-**Automatic (release builds).** Install the APK and open it: within a few seconds the phone registers itself and shows "Registered with the server as bag-05". Nothing to type. The server numbers bags in order (bag-01, bag-02, …) and names each after the phone model, e.g. "OnePlus AC2001 (auto)". Rename, disable or delete it from the dashboard (**Manage bags**, admin token). The same phone always gets the same bag back, even after a reinstall (until a factory reset). If the phone is offline on first launch it keeps trying every minute, and sessions recorded meanwhile wait to be uploaded.
+**Automatic (release builds).** Install the APK and open it: within a few seconds the phone registers itself and shows "Registered with the server as bag-05". Nothing to type. The server numbers bags in order (bag-01, bag-02, …) and names each after the phone model, e.g. "OnePlus AC2001 (auto)". Rename, disable or remove it from the dashboard (**Manage bags**, admin token); a removed bag keeps everything it counted. The same phone always gets the same bag back, even after a reinstall (until a factory reset). If the phone is offline on first launch it keeps trying every minute, and sessions recorded meanwhile wait to be uploaded.
 
 This needs the server's enrolment code in the build: put `vwatch.enrollToken=<ENROLL_TOKEN>` in `local.properties` (never committed) before `gradlew assembleRelease`. The server address defaults to the live server; set `vwatch.serverUrl` to change it. Debug builds don't self-register unless `vwatch.debugServerUrl` is set, so test phones and the emulator never appear on the live server by accident.
 

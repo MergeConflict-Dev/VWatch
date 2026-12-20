@@ -29,6 +29,7 @@ ADDED_COLUMNS = [
     ("track_events", "lon", "FLOAT"),
     ("health_samples", "lat", "FLOAT"),
     ("health_samples", "lon", "FLOAT"),
+    ("devices", "removed_ms", "BIGINT"),
 ]
 # Indexes on added columns. IF NOT EXISTS works on SQLite and Postgres.
 ADDED_INDEXES = [

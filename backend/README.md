@@ -19,7 +19,7 @@ It stores no images and no face data: only times, durations, counts, estimated d
 
 | Credential | Who has it | What it allows |
 | --- | --- | --- |
-| `ADMIN_TOKEN` | Founders only | Register, rename, disable and delete bags, rotate keys; can also read stats |
+| `ADMIN_TOKEN` | Founders only | Register, rename, disable and remove bags, rotate keys; can also read stats |
 | `READ_TOKEN` | Partner, later clients | Dashboard and stats only |
 | `ENROLL_TOKEN` (optional) | Built into the release APK | Register a new bag and get its key ([self-registration](#self-registration)) |
 | Device API key | One per bag, stored in the bag's app | Upload data for that bag only |
@@ -104,7 +104,9 @@ and run `dc up -d`. Keep the sslip.io name until every bag has been switched to 
 
 - **Rename.** Changes the name shown in the dashboard, the bag filter and PDF reports. The bag ID stays the same.
 - **Disable / Enable.** A disabled bag can no longer upload, and the same phone can't register again. Its counts stay in every total. Enabling it again lets it upload; the phone resumes the next time its app is opened. Use this for a lost, stolen or returned phone.
-- **Delete.** Removes the bag and everything it counted, on every date, from the dashboard and reports. This cannot be undone, and you must type the bag ID to confirm. A phone still using the bag stops uploading. If the app is reinstalled, the phone registers again as a new bag. Use this for test bags, or for a bag whose data should not be counted.
+- **Remove.** The bag leaves the bag list and can no longer upload or register again. **Nothing it counted is deleted:** totals, charts, the map and PDF reports stay the same. You can still pick it in the bag filter, under "Removed bags", to see its history. A note under the table says how much of the period's total came from removed bags. Removed bags are listed with a **Restore** button while managing. Use this for bags that are retired or were only for testing.
+
+Bags and their counts are never deleted, from the dashboard, the command line or the API. Bag IDs are never reused.
 
 **From the command line** (on the server: `dc exec api python -m app.manage ...`):
 
@@ -113,17 +115,16 @@ python -m app.manage create-device bag-001 "Bag 1, Koramangala team"   # prints 
 python -m app.manage rotate-key bag-001
 python -m app.manage list-devices
 python -m app.manage disable bag-001          # enable bag-001 undoes it
-python -m app.manage delete-device bag-001 --yes
+python -m app.manage remove bag-001           # restore bag-001 undoes it; counts are kept
 ```
 
 **Over HTTP**, with the admin token:
 
 ```
-PATCH  /v1/admin/devices/bag-001   {"active": false}   or {"name": "Bag 1, Koramangala team"}
-DELETE /v1/admin/devices/bag-001   → {"device_id", "name", "tracks_deleted", "health_deleted"}
+PATCH /v1/admin/devices/bag-001   {"active": false}  ·  {"removed": true}  ·  {"name": "Bag 1, Koramangala team"}
 ```
 
-Take a backup (`sudo sh deploy/backup.sh`) before deleting bags whose data might be needed later.
+`{"removed": false}` restores a removed bag. `{"active": true}` on a removed bag is refused (409); restore it instead.
 
 ### Self-registration
 
@@ -132,7 +133,7 @@ With `ENROLL_TOKEN` set, a newly installed app registers itself: `POST /v1/enrol
 The enrolment code is built into the APK, so treat it as semi-public. Limits on what a leaked code can do:
 
 - At most `MAX_AUTO_DEVICES` (default 100) self-registered bags; after that registration answers 429.
-- A disabled bag cannot re-register (403). A deleted bag can: the phone comes back as a new bag, so disable rather than delete a phone you want kept out.
+- A disabled or removed bag cannot re-register (403). Restore or enable it to let the phone back in.
 - To stop all new registrations, change or remove `ENROLL_TOKEN` and restart. Bags already registered keep working; the next APK needs the new code.
 
 ## Upload contract (for the Android app)

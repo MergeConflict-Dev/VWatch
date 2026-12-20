@@ -164,22 +164,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.patch("/v1/admin/devices/{device_id}", response_model=schemas.DeviceOut, tags=["admin"], dependencies=admin)
     def update_device(device_id: str, body: schemas.DeviceUpdate, db: Db):
+        """
+        Rename, disable/enable, or remove/restore a bag. Removing keeps every count it made;
+        bags and their data are never deleted.
+        """
         device = get_device_or_404(db, device_id)
         if body.name is not None:
             device.name = body.name
+        if body.removed is not None:
+            services.set_removed(device, body.removed)
         if body.active is not None:
+            if body.active and device.removed_ms is not None:
+                raise HTTPException(status.HTTP_409_CONFLICT, "Bag is removed; restore it first")
             device.active = body.active
         db.commit()
         return services.device_out(device)
-
-    @app.delete("/v1/admin/devices/{device_id}", response_model=schemas.DeviceDeletedOut,
-                tags=["admin"], dependencies=admin)
-    def delete_device(device_id: str, db: Db):
-        """
-        Remove a bag and all its counts, for every date. Cannot be undone. To stop a bag
-        but keep its history, set active to false instead.
-        """
-        return services.delete_device(db, get_device_or_404(db, device_id))
 
     @app.post("/v1/admin/devices/{device_id}/rotate-key", response_model=schemas.DeviceKeyOut,
               tags=["admin"], dependencies=admin)

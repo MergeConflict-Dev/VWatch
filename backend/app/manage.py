@@ -5,7 +5,7 @@ Command-line device management, run against the same database as the API.
     python -m app.manage rotate-key bag-001
     python -m app.manage list-devices
     python -m app.manage disable bag-001      (stops uploads, keeps its counts; enable undoes it)
-    python -m app.manage delete-device bag-001 --yes   (removes the bag and all its counts)
+    python -m app.manage remove bag-001       (hides the bag and stops uploads, keeps its counts; restore undoes it)
 """
 import argparse
 import os
@@ -27,11 +27,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("device_id")
     sub.add_parser("list-devices")
     for name, text in (("disable", "stop a bag uploading; its counts are kept"),
-                       ("enable", "let a disabled bag upload again")):
+                       ("enable", "let a disabled bag upload again"),
+                       ("remove", "hide a bag and stop its uploads; its counts are kept"),
+                       ("restore", "bring a removed bag back")):
         sub.add_parser(name, help=text).add_argument("device_id")
-    d = sub.add_parser("delete-device", help="remove a bag and all its counts (cannot be undone)")
-    d.add_argument("device_id")
-    d.add_argument("--yes", action="store_true", help="confirm: really delete the bag and its counts")
     args = parser.parse_args(argv)
 
     engine = make_engine(os.getenv("DATABASE_URL", "sqlite:///./vwatch.db"))
@@ -51,29 +50,26 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"No device {args.device_id}", file=sys.stderr)
                 return 1
             print(f"New API key for {device.id} (old key no longer works):\n{services.rotate_key(db, device).api_key}")
-        elif args.cmd in ("disable", "enable", "delete-device"):
+        elif args.cmd in ("disable", "enable", "remove", "restore"):
             device = db.get(Device, args.device_id)
             if device is None:
                 print(f"No device {args.device_id}", file=sys.stderr)
                 return 1
-            if args.cmd == "delete-device":
-                if not args.yes:
-                    print(f"This removes {device.id} ({device.name}) and all its counts, for every date. "
-                          "It cannot be undone. Run again with --yes to do it, or use disable to keep the counts.",
-                          file=sys.stderr)
-                    return 1
-                out = services.delete_device(db, device)
-                print(f"Deleted {out.device_id}: {out.tracks_deleted} people counts and "
-                      f"{out.health_deleted} health samples removed.")
+            if args.cmd in ("remove", "restore"):
+                services.set_removed(device, args.cmd == "remove")
+            elif args.cmd == "enable" and device.removed_ms is not None:
+                print(f"{device.id} is removed; use restore.", file=sys.stderr)
+                return 1
             else:
                 device.active = args.cmd == "enable"
-                db.commit()
-                print(f"{device.id} {'enabled' if device.active else 'disabled'}.")
+            db.commit()
+            print(f"{device.id} {args.cmd}d." + (" Its counts are kept." if args.cmd == "remove" else ""))
         else:
             for d in db.query(Device).order_by(Device.id):
                 seen = (datetime.fromtimestamp(d.last_seen_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                         if d.last_seen_ms else "never")
-                print(f"{d.id:<20} {'active' if d.active else 'disabled':<9} last upload {seen:<20} {d.name}")
+                state = "removed" if d.removed_ms is not None else "active" if d.active else "disabled"
+                print(f"{d.id:<20} {state:<9} last upload {seen:<20} {d.name}")
         return 0
     finally:
         db.close()

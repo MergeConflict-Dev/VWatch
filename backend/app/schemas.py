@@ -114,6 +114,8 @@ class EnrollIn(BaseModel):
 class DeviceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     active: bool | None = None
+    #: True hides the bag and stops its uploads; its counts stay. False restores it.
+    removed: bool | None = None
 
 
 class DeviceKeyOut(BaseModel):
@@ -127,16 +129,9 @@ class DeviceOut(BaseModel):
     device_id: str
     name: str
     active: bool
+    removed: bool
     created_ms: int
     last_seen_ms: int | None
-
-
-class DeviceDeletedOut(BaseModel):
-    device_id: str
-    name: str
-    #: People counted by this bag, now removed from every total.
-    tracks_deleted: int
-    health_deleted: int
 
 
 class SummaryOut(BaseModel):
@@ -206,6 +201,8 @@ class BagStatusOut(BaseModel):
     device_id: str
     name: str
     active: bool
+    #: Removed bags are listed so their counts can still be explained and filtered.
+    removed: bool
     online: bool
     last_seen_ms: int | None
     battery_pct: int | None

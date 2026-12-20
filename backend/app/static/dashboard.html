@@ -181,12 +181,15 @@ tr:last-child td { border-bottom: 0; }
 .unlock .error { flex-basis: 100%; margin: 0; min-height: 0; }
 .actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
 .actions button, .btn-small { padding: 3px 8px; font-size: 12px; }
-button.danger { background: var(--critical); border-color: var(--critical); color: #ffffff; }
-button.danger:hover { background: var(--critical); filter: brightness(0.92); }
-button.danger-text { color: var(--critical); }
 button:disabled { opacity: 0.5; cursor: default; }
-button.danger:disabled:hover { filter: none; }
 .bags-msg { margin-top: 8px; min-height: 0; }
+.removed-bags { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--grid); }
+.removed-bags h3 { font-size: 13px; font-weight: 600; margin: 0 0 4px; }
+.removed-bags ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.removed-bags li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.removed-bags li:last-child { border-bottom: 0; }
+.removed-bags li .who { flex: 1; }
+.removed-bags li .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bags-msg:empty { display: none; }
 dialog.vw-dialog { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
   border-radius: 12px; padding: 20px; max-width: 440px; width: calc(100% - 40px); box-shadow: 0 12px 40px rgba(0,0,0,0.25); }
@@ -197,6 +200,7 @@ dialog.vw-dialog label { display: block; color: var(--text-secondary); margin: 1
 dialog.vw-dialog input { width: 100%; }
 dialog.vw-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 dialog.vw-dialog .error { margin: 8px 0 0; min-height: 0; }
+dialog.vw-dialog .error:empty { display: none; }
 
 /* ---- PDF export: the browser's "Save as PDF", A4, always light ---- */
 @page { size: A4; margin: 12mm; }
@@ -209,7 +213,7 @@ dialog.vw-dialog .error { margin: 8px 0 0; min-height: 0; }
   }
   body.viz-root { background: #fff; font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   main { max-width: none; padding: 0; }
-  .filters, #gate, header.screen-head, #toggle-table, #chart-help, .tooltip, .manage-only, dialog { display: none !important; }
+  .filters, #gate, header.screen-head, #toggle-table, #chart-help, .tooltip, .manage-only, dialog, .removed-bags button { display: none !important; }
   .print-only { display: block; }
   .card { padding: 10px 14px; border-radius: 8px; break-inside: avoid; }
   .kpis { grid-template-columns: 1.3fr repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
@@ -391,7 +395,7 @@ dialog.vw-dialog .error { margin: 8px 0 0; min-height: 0; }
         <button type="button" class="btn-small manage-only" id="manage-toggle" aria-expanded="false">Manage bags</button>
       </div>
       <form id="unlock" class="unlock manage-only hidden">
-        <p class="small">Renaming, disabling or deleting bags needs the <strong>admin token</strong>. It is kept only until you close this tab.</p>
+        <p class="small">Renaming, disabling or removing bags needs the <strong>admin token</strong>. It is kept only until you close this tab.</p>
         <input id="admin-token" type="password" autocomplete="off" aria-label="Admin token" placeholder="Admin token">
         <button type="submit">Unlock</button>
         <button type="button" id="unlock-cancel">Cancel</button>
@@ -407,6 +411,7 @@ dialog.vw-dialog .error { margin: 8px 0 0; min-height: 0; }
           <tbody id="bags-body"></tbody>
         </table>
       </div>
+      <div id="removed-bags" class="removed-bags hidden"></div>
     </section>
   </div>
 </main>
@@ -626,10 +631,13 @@ function renderAge(s) {
 
 function renderBagFilter(bags) {
   const sel = $("bag");
-  sel.replaceChildren(el("option", { value: "" }, "All bags"),
-    ...bags.map((b) => el("option", { value: b.device_id }, b.name || b.device_id)));
+  const opt = (b) => el("option", { value: b.device_id }, b.name || b.device_id);
+  const removed = bags.filter((b) => b.removed);
+  sel.replaceChildren(el("option", { value: "" }, "All bags"), ...bags.filter((b) => !b.removed).map(opt),
+    ...(removed.length ? [Object.assign(el("optgroup"), { label: "Removed bags" })] : []));
+  if (removed.length) sel.lastChild.append(...removed.map(opt));
   if (state.bag && !bags.some((b) => b.device_id === state.bag)) {
-    state.bag = "";  // the bag was deleted: show all bags instead
+    state.bag = "";  // the bag is gone from the list: show all bags instead
     setTimeout(load);
   }
   sel.value = state.bag;
@@ -800,10 +808,12 @@ function heatLevel(thermal) {
   return "good";
 }
 
-function renderBags(bags) {
+function renderBags(all) {
+  renderRemovedBags(all.filter((b) => b.removed));
+  const bags = all.filter((b) => !b.removed);
   const body = $("bags-body");
   if (!bags.length) {
-    body.replaceChildren(el("tr", {}, el("td", { colspan: state.manage ? 10 : 9, class: "muted" }, "No bags registered yet.")));
+    body.replaceChildren(el("tr", {}, el("td", { colspan: state.manage ? 10 : 9, class: "muted" }, state.data?.bags.length ? "Every bag is removed." : "No bags registered yet.")));
     return;
   }
   body.replaceChildren(...bags.map((b) => {
@@ -826,6 +836,33 @@ function renderBags(bags) {
       el("td", { class: "num" }, fmtCount(b.viewers)),
       ...(state.manage ? [el("td", { class: "manage-only" }, bagActions(b))] : []));
   }));
+}
+
+/**
+ * Removed bags are hidden from the table but their counts stay in every total, so say so.
+ * While managing, each can be restored.
+ */
+function renderRemovedBags(removed) {
+  const box = $("removed-bags");
+  const counted = removed.filter((b) => b.ots > 0);
+  if (!removed.length || (!state.manage && !counted.length)) { box.classList.add("hidden"); box.replaceChildren(); return; }
+  box.classList.remove("hidden");
+  const ots = counted.reduce((n, b) => n + b.ots, 0);
+  const note = counted.length
+    ? `The totals above also include ${fmtCount(ots)} opportunities to see from ${counted.length === 1 ? "1 removed bag" : `${counted.length} removed bags`} in this period.`
+    : "None of them counted anyone in this period.";
+  if (!state.manage) { box.replaceChildren(el("div", { class: "muted small" }, note)); return; }
+  box.replaceChildren(
+    el("h3", {}, `Removed bags (${removed.length})`),
+    el("div", { class: "muted small" }, `Hidden from the list and can't upload. Everything they counted is kept. ${note}`),
+    el("ul", {}, ...removed.map((b) => {
+      const restore = el("button", { type: "button", class: "btn-small", "aria-label": `Restore ${b.name || b.device_id}` }, "Restore");
+      restore.addEventListener("click", () => restoreBag(b, restore));
+      return el("li", {},
+        el("div", { class: "who" }, el("div", {}, b.name || b.device_id), el("div", { class: "muted small" }, b.device_id)),
+        el("span", { class: "num muted small" }, `${fmtCount(b.ots)} opportunities`),
+        restore);
+    })));
 }
 
 // ------------------------------------------------------------ manage bags
@@ -906,9 +943,9 @@ function bagActions(b) {
   const toggle = el("button", { type: "button", "aria-label": `${b.active ? "Disable" : "Enable"} ${label}` },
     b.active ? "Disable" : "Enable");
   toggle.addEventListener("click", () => setBagActive(b, !b.active, toggle));
-  const del = el("button", { type: "button", class: "danger-text", "aria-label": `Delete ${label}` }, "Delete…");
-  del.addEventListener("click", () => deleteBag(b));
-  return el("div", { class: "actions" }, rename, toggle, del);
+  const remove = el("button", { type: "button", "aria-label": `Remove ${label}` }, "Remove…");
+  remove.addEventListener("click", () => removeBag(b));
+  return el("div", { class: "actions" }, rename, toggle, remove);
 }
 
 async function setBagActive(b, active, button) {
@@ -926,19 +963,20 @@ async function setBagActive(b, active, button) {
 }
 
 /**
- * One reusable dialog. `confirmText`, when given, must be typed exactly before OK is allowed.
+ * One reusable dialog: with `label` it asks for a value (rename); without, it is a plain confirmation.
  * `run(value)` does the work; a thrown error is shown in the dialog and it stays open.
  */
-function openDialog({ title, body, label, value = "", confirmText = null, ok, danger = false, run }) {
+function openDialog({ title, body, label = null, value = "", ok, run }) {
   const dlg = $("bag-dialog"), input = $("dlg-input"), okBtn = $("dlg-ok");
   $("dlg-title").textContent = title;
   $("dlg-body").replaceChildren(...body.map((t) => el("p", {}, t)));
-  $("dlg-label").textContent = label;
+  $("dlg-label").textContent = label || "";
+  $("dlg-label").classList.toggle("hidden", !label);
+  input.classList.toggle("hidden", !label);
   $("dlg-error").textContent = "";
   input.value = value;
   okBtn.textContent = ok;
-  okBtn.className = danger ? "danger" : "";
-  const valid = () => (confirmText == null ? input.value.trim().length > 0 : input.value.trim() === confirmText);
+  const valid = () => !label || input.value.trim().length > 0;
   okBtn.disabled = !valid();
   input.oninput = () => { okBtn.disabled = !valid(); $("dlg-error").textContent = ""; };
   $("dlg-form").onsubmit = async (e) => {
@@ -956,8 +994,7 @@ function openDialog({ title, body, label, value = "", confirmText = null, ok, da
   };
   $("dlg-cancel").onclick = () => dlg.close();
   dlg.showModal();
-  input.focus();
-  input.select();
+  if (label) { input.focus(); input.select(); } else okBtn.focus();
 }
 
 function renameBag(b) {
@@ -974,21 +1011,32 @@ function renameBag(b) {
   });
 }
 
-function deleteBag(b) {
+function removeBag(b) {
   openDialog({
-    title: `Delete ${b.device_id}?`,
+    title: `Remove ${b.device_id}?`,
     body: [
-      `${b.name || b.device_id} and everything it counted, on every date, will be removed from the dashboard and reports. This cannot be undone.`,
-      "If the phone is still in use it stops uploading. To stop it but keep its counts, disable it instead.",
+      `${b.name || b.device_id} leaves the bag list and can no longer upload. If the phone is still in use, it stops sending counts.`,
+      "Everything it has already counted stays: the totals, charts, map and PDF reports don't change, and you can still pick it in the bag filter. You can restore it at any time.",
     ],
-    label: `Type ${b.device_id} to confirm`, confirmText: b.device_id, ok: "Delete bag", danger: true,
+    ok: "Remove bag",
     run: async () => {
-      const out = await adminApi("DELETE", `/v1/admin/devices/${encodeURIComponent(b.device_id)}`);
-      bagMessage(`Deleted ${out.device_id}: ${fmtCount(out.tracks_deleted)} people counts removed.`);
-      if (state.bag === out.device_id) state.bag = "";
+      await adminApi("PATCH", `/v1/admin/devices/${encodeURIComponent(b.device_id)}`, { removed: true });
+      bagMessage(`${b.device_id} removed. Its counts are kept; restore it from "Removed bags" below.`);
       await load();
     },
   });
+}
+
+async function restoreBag(b, button) {
+  button.disabled = true;
+  try {
+    await adminApi("PATCH", `/v1/admin/devices/${encodeURIComponent(b.device_id)}`, { removed: false });
+    bagMessage(`${b.device_id} restored. The phone starts uploading again the next time its app is opened.`);
+    await load();
+  } catch (e) {
+    if (!e.unauthorized) bagMessage(`Could not restore ${b.device_id}: ${e.message}`);
+    button.disabled = false;
+  }
 }
 
 // ------------------------------------------------------------------ places
